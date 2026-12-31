@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
-public final class StudentDao {
+public class StudentDao {
 
     private static final StudentDao DEFAULT_INSTANCE = new StudentDao();
 

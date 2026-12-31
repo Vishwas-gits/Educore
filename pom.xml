@@ -4,6 +4,7 @@
   <properties>
    <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <exec.mainClass>com.educore.Main</exec.mainClass>
   </properties>
   <dependencies>
     <dependency>
@@ -17,7 +18,7 @@
     <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.14.1</version></plugin>
     <plugin><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version></plugin>
     <plugin><groupId>org.codehaus.mojo</groupId><artifactId>exec-maven-plugin</artifactId><version>3.5.0</version>
-      <configuration><mainClass>com.educore.Main</mainClass></configuration>
+      <configuration><mainClass>${exec.mainClass}</mainClass></configuration>
     </plugin>
   </plugins></build>
 </project>

@@ -25,13 +25,23 @@ public final class StudentService {
         Pattern.compile("^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$");
 
     private final StudentDao studentDao;
+    private final UserSession userSession;
 
     public StudentService() {
-        this(new StudentDao());
+        this(new StudentDao(), new UserSession());
+    }
+
+    public StudentService(UserSession userSession) {
+        this(new StudentDao(), userSession);
     }
 
     public StudentService(StudentDao studentDao) {
+        this(studentDao, new UserSession());
+    }
+
+    public StudentService(StudentDao studentDao, UserSession userSession) {
         this.studentDao = Objects.requireNonNull(studentDao, "StudentDao is required.");
+        this.userSession = Objects.requireNonNull(userSession, "UserSession is required.");
     }
 
     public String normalizeRegisterNumber(String registerNumber) {
@@ -135,6 +145,7 @@ public final class StudentService {
 
     public Optional<Student> findByRegisterNumber(String registerNumber) {
         String normalized = normalizeRegisterNumber(registerNumber);
+        userSession.requireAuthenticatedUser();
         try {
             return studentDao.findByRegisterNumber(normalized);
         } catch (SQLException ex) {
@@ -147,6 +158,7 @@ public final class StudentService {
             throw new ValidationException("Search keyword is required.");
         }
         String normalizedKeyword = validateOptionalKeyword(nameOrRegisterNumber);
+        userSession.requireAuthenticatedUser();
         try {
             return studentDao.search(normalizedKeyword, null, null);
         } catch (SQLException ex) {
@@ -158,6 +170,7 @@ public final class StudentService {
         String normalizedKeyword = validateOptionalKeyword(keyword);
         Long validDepartmentId = validateOptionalDepartmentId(departmentId);
         Integer validSemester = validateOptionalSemester(activeSemester);
+        userSession.requireAuthenticatedUser();
 
         try {
             return studentDao.search(normalizedKeyword, validDepartmentId, validSemester);
