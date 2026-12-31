@@ -4,7 +4,7 @@ Student Management System • DBMS PBL • due 4 January 2027
 This is a development-only lookup screen for synthetic records. It has no login yet. Keep it off production data.
 
 ## First run
-1. Use JDK 25, Maven 3.9 and a fresh dedicated Oracle 19c or later project schema. Check java -version, javac -version and mvn -v in PowerShell. Maven needs internet on first build.
+1. Use JDK 17, Maven 3.9 and a fresh dedicated Oracle 19c or later project schema. Check java -version, javac -version and mvn -v in PowerShell. Maven needs internet on first build.
 2. Vijay runs database/01_schema.sql then database/02_sample.sql once with SQL Developer Run Script (F5). Expect CSE 1 and ECE 0. Stop on errors. Oracle DDL commits independently so inspect existing tables before retrying.
 3. Vishwajith opens PowerShell in the folder containing pom.xml. Replace the example host/service with the actual Oracle connection details. Use an account with SELECT access to the project tables in its schema. Never commit credentials.
 
