@@ -17,7 +17,7 @@
 --   -20003 : Student has no ACTIVE enrollment to promote
 --   -20004 : Cannot promote beyond final semester (8)
 --   -20005 : Target semester not found or invalid
---   -20006 : Invalid semester transition (target must be > current semester)
+--   -20006 : Invalid semester transition (target must be exactly current semester + 1)
 --   -20007 : Duplicate enrollment for target semester
 --   -20008 : Invalid application user ID supplied for audit logging
 
@@ -92,12 +92,13 @@ BEGIN
             RAISE_APPLICATION_ERROR(-20005, 'Target semester not found for semester_id=' || p_target_semester_id);
     END;
 
-    -- 6. Reject backward, same-semester, or out-of-range transitions
-    IF v_target_sem_num <= v_curr_sem_num OR v_target_sem_num > 8 THEN
+    -- 6. Enforce sequential promotion (exactly current semester + 1, within 1..8)
+    IF v_target_sem_num <> v_curr_sem_num + 1 OR v_target_sem_num > 8 THEN
         RAISE_APPLICATION_ERROR(
             -20006,
-            'Invalid semester transition from semester ' || v_curr_sem_num ||
-            ' to semester ' || v_target_sem_num || '.'
+            'Invalid semester transition: must promote sequentially from semester ' ||
+            v_curr_sem_num || ' to semester ' || (v_curr_sem_num + 1) ||
+            ' (requested semester ' || v_target_sem_num || ').'
         );
     END IF;
 

@@ -68,15 +68,22 @@ All tests ran inside PL/SQL `SAVEPOINT` / `ROLLBACK TO` blocks. Valid data count
 
 ### PL/SQL Promotion & Rollback Tests (`database/tests/04_promotion_tests.sql`)
 
+Strict assertions enabled (`WHENEVER SQLERROR EXIT FAILURE ROLLBACK`; any failed assertion raises `ORA-20999`).
+
 | Test ID | Purpose | Expected | Actual Result | Status |
 |---|---|---|---|---|
-| `PROMO-T01` | Valid promotion (`CSE001`: Sem 3 -> Sem 4) | Sem 3 `COMPLETED`, Sem 4 `ACTIVE`, 2 history rows | `Sem 3 status=COMPLETED, Sem 4 status=ACTIVE, total history rows=2` (rolled back after check) | **PASS** |
+| `PROMO-T01` | Valid sequential promotion (`CSE001`: Sem 3 -> Sem 4) | Explicit assertions: Sem 3 `COMPLETED`, Sem 4 `ACTIVE`, active_cnt=`1`, history `1->2`, audit_delta=`0` | `old=COMPLETED, new=ACTIVE, active_cnt=1, history=1->2, audit_delta=0` | **PASS** |
 | `PROMO-T02` | Invalid student (`999999`) | `ORA-20001` | `ORA-20001: Student not found for student_id=999999` | **PASS** |
 | `PROMO-T03` | Invalid target semester (`999999`) | `ORA-20005` | `ORA-20005: Target semester not found for semester_id=999999` | **PASS** |
 | `PROMO-T04` | Promote Semester 8 student | `ORA-20004` | `ORA-20004: Student is already in final semester (8) and cannot be promoted further.` | **PASS** |
-| `PROMO-T05` | Backward transition (Sem 3 -> Sem 2) | `ORA-20006` | `ORA-20006: Invalid semester transition from semester 3 to semester 2.` | **PASS** |
-| `PROMO-T06` | Duplicate target enrollment (Sem 5) | `ORA-20007` | `ORA-20007: Duplicate enrollment: student_id=1 already has an enrollment for semester_id=24` | **PASS** |
-| `PROMO-T07` (`T18`) | Failure after closing old row + `ROLLBACK` | Original Sem 3 `ACTIVE` restored | `ORA-02291` caught -> `ROLLBACK` -> verified from new connection: `CSE001 \| Semester 3 \| ACTIVE` | **PASS** |
+| `PROMO-T05A` | Backward transition (Sem 3 -> Sem 2) | `ORA-20006` | `ORA-20006: Invalid semester transition: must promote sequentially from semester 3 to semester 4 (requested semester 2).` | **PASS** |
+| `PROMO-T05B` | Semester skipping (Sem 3 -> Sem 7) | `ORA-20006` | `ORA-20006: Invalid semester transition: must promote sequentially from semester 3 to semester 4 (requested semester 7).` | **PASS** |
+| `PROMO-T06` | Duplicate target enrollment (Sem 4 already exists) | `ORA-20007` | `ORA-20007: Duplicate enrollment: student_id=1 already has an enrollment for semester_id=23` | **PASS** |
+| `PROMO-T07A` & `PROMO-T07A-RB` | **Real procedure-level rollback** + invalid `p_app_user_id` (`999999`) | `ORA-20008` after enrollment DML -> `ROLLBACK` restores Sem 3 `ACTIVE`, 0 Sem 4 rows, 0 audit rows | `ORA-20008` caught -> `Sem 3 ACTIVE, Sem 4 rows=0, history=1, audit_delta=0` | **PASS** |
+| `PROMO-T07B` & `PROMO-T07B-RB` | **Simulated DML-level rollback** (outside procedure, T18 model) | `ORA-02291` after closing old row -> `ROLLBACK` restores Sem 3 `ACTIVE` | `ORA-02291` caught -> restored `CSE001` active semester to `3` | **PASS** |
+| `PROMO-T08` | Inactive student rejected | `ORA-20002` | `ORA-20002: Only ACTIVE students can be promoted (current status=INACTIVE).` | **PASS** |
+| `PROMO-T09` | Student without active enrollment rejected | `ORA-20003` | `ORA-20003: No ACTIVE enrollment found for student_id=...` | **PASS** |
+| `PROMO-T10` | Valid authenticated app user (`audit_log` verified) | Sem 3 `COMPLETED`, Sem 4 `ACTIVE`, active_cnt=`1`, `audit_log` match=`1` | `old=COMPLETED, new=ACTIVE, active_cnt=1, matching_audit_rows=1` | **PASS** |
 
 ---
 

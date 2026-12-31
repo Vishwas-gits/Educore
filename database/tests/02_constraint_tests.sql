@@ -1,6 +1,7 @@
 -- EduCore Day 2: Non-Destructive Constraint & Integrity Negative Tests
 -- Uses SAVEPOINT and ROLLBACK TO so valid sample/seed records are NEVER damaged.
 
+WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 SET SERVEROUTPUT ON SIZE UNLIMITED
 SET PAGESIZE 100 LINESIZE 160
 
@@ -11,6 +12,8 @@ DECLARE
     v_sem4_id      semesters.semester_id%TYPE;
     v_before_cnt   NUMBER;
     v_after_cnt    NUMBER;
+    v_pass_count   NUMBER := 0;
+    v_fail_count   NUMBER := 0;
 
     PROCEDURE print_result(
         p_id       VARCHAR2,
@@ -20,6 +23,11 @@ DECLARE
         p_status   VARCHAR2
     ) IS
     BEGIN
+        IF p_status = 'PASS' THEN
+            v_pass_count := v_pass_count + 1;
+        ELSE
+            v_fail_count := v_fail_count + 1;
+        END IF;
         DBMS_OUTPUT.PUT_LINE(
             RPAD(p_id, 9) || ' | ' ||
             RPAD(p_purpose, 38) || ' | ' ||
@@ -194,5 +202,10 @@ BEGIN
     SELECT COUNT(*) INTO v_after_cnt FROM students;
     DBMS_OUTPUT.PUT_LINE(RPAD('-', 135, '-'));
     DBMS_OUTPUT.PUT_LINE('Integrity Check: students before = ' || v_before_cnt || ', after = ' || v_after_cnt || ' (No valid data modified)');
+    DBMS_OUTPUT.PUT_LINE('SUMMARY: PASSED=' || v_pass_count || ', FAILED=' || v_fail_count);
+
+    IF v_before_cnt <> v_after_cnt OR v_fail_count > 0 THEN
+        RAISE_APPLICATION_ERROR(-20999, 'Constraint test suite FAILED (failed_tests=' || v_fail_count || ').');
+    END IF;
 END;
 /

@@ -1,26 +1,57 @@
 -- EduCore Day 3: PL/SQL Promotion Procedure & Transaction Rollback Tests
 -- Non-destructive: all test mutations are rolled back so baseline seed data remains untouched.
+-- Strict assertions: any failed assertion raises ORA-20999 and exits SQL*Plus with failure status.
 
+WHENEVER SQLERROR EXIT FAILURE ROLLBACK
+SET DEFINE OFF
 SET SERVEROUTPUT ON SIZE UNLIMITED
 SET PAGESIZE 100 LINESIZE 160
 
 DECLARE
-    v_cse001_id    students.student_id%TYPE;
-    v_sem8_stu_id  students.student_id%TYPE;
-    v_sem2_id      semesters.semester_id%TYPE;
-    v_sem3_id      semesters.semester_id%TYPE;
-    v_sem4_id      semesters.semester_id%TYPE;
-    v_sem5_id      semesters.semester_id%TYPE;
-    v_old_status   enrollments.status%TYPE;
-    v_new_status   enrollments.status%TYPE;
-    v_hist_cnt     NUMBER;
-    v_restored_sem NUMBER;
+    v_cse_dept_id    departments.department_id%TYPE;
+    v_cse001_id      students.student_id%TYPE;
+    v_sem8_stu_id    students.student_id%TYPE;
+    v_sem2_id        semesters.semester_id%TYPE;
+    v_sem3_id        semesters.semester_id%TYPE;
+    v_sem4_id        semesters.semester_id%TYPE;
+    v_sem7_id        semesters.semester_id%TYPE;
+
+    v_before_hist    NUMBER;
+    v_after_hist     NUMBER;
+    v_active_cnt     NUMBER;
+    v_sem4_cnt       NUMBER;
+    v_audit_before   NUMBER;
+    v_audit_after    NUMBER;
+    v_audit_match    NUMBER;
+    v_old_status     enrollments.status%TYPE;
+    v_new_status     enrollments.status%TYPE;
+    v_new_enr_id     enrollments.enrollment_id%TYPE;
+    v_restored_sem   semesters.semester_number%TYPE;
+    v_restored_stat  enrollments.status%TYPE;
+
+    v_temp_stu_id    students.student_id%TYPE;
+    v_temp_user_id   users.user_id%TYPE;
+
+    v_pass_count     NUMBER := 0;
+    v_fail_count     NUMBER := 0;
+
+    PROCEDURE assert_true(p_cond BOOLEAN, p_test_id VARCHAR2, p_detail VARCHAR2) IS
+    BEGIN
+        IF NVL(p_cond, FALSE) THEN
+            v_pass_count := v_pass_count + 1;
+            DBMS_OUTPUT.PUT_LINE('PASS | ' || RPAD(p_test_id, 14) || ' | ' || p_detail);
+        ELSE
+            v_fail_count := v_fail_count + 1;
+            DBMS_OUTPUT.PUT_LINE('FAIL | ' || RPAD(p_test_id, 14) || ' | ' || p_detail);
+        END IF;
+    END;
 BEGIN
+    SELECT department_id INTO v_cse_dept_id FROM departments WHERE department_code = 'CSE';
     SELECT student_id INTO v_cse001_id FROM students WHERE register_number = 'CSE001';
     SELECT semester_id INTO v_sem2_id FROM semesters WHERE semester_number = 2 AND academic_year = '2026-2027' AND term = 'ODD';
     SELECT semester_id INTO v_sem3_id FROM semesters WHERE semester_number = 3 AND academic_year = '2026-2027' AND term = 'ODD';
     SELECT semester_id INTO v_sem4_id FROM semesters WHERE semester_number = 4 AND academic_year = '2026-2027' AND term = 'ODD';
-    SELECT semester_id INTO v_sem5_id FROM semesters WHERE semester_number = 5 AND academic_year = '2026-2027' AND term = 'ODD';
+    SELECT semester_id INTO v_sem7_id FROM semesters WHERE semester_number = 7 AND academic_year = '2026-2027' AND term = 'ODD';
 
     SELECT e.student_id INTO v_sem8_stu_id
     FROM enrollments e
@@ -28,78 +59,159 @@ BEGIN
     WHERE t.semester_number = 8 AND e.status = 'ACTIVE'
     FETCH FIRST 1 ROWS ONLY;
 
-    DBMS_OUTPUT.PUT_LINE('=== PROMO-T01: Successful Promotion (CSE001: Sem 3 -> Sem 4) ===');
+    SELECT COUNT(*) INTO v_before_hist FROM enrollments WHERE student_id = v_cse001_id;
+    SELECT COUNT(*) INTO v_audit_before FROM audit_log;
+
+    -- -------------------------------------------------------------------------
+    -- PROMO-T01: Successful sequential promotion (CSE001: Sem 3 -> Sem 4)
+    -- Explicitly asserts old=COMPLETED, new=ACTIVE, active_count=1, history preserved
+    -- -------------------------------------------------------------------------
     SAVEPOINT sp_promo_t01;
     promote_student_semester(v_cse001_id, v_sem4_id, NULL);
 
     SELECT status INTO v_old_status FROM enrollments WHERE student_id = v_cse001_id AND semester_id = v_sem3_id;
     SELECT status INTO v_new_status FROM enrollments WHERE student_id = v_cse001_id AND semester_id = v_sem4_id;
-    SELECT COUNT(*) INTO v_hist_cnt FROM enrollments WHERE student_id = v_cse001_id;
+    SELECT COUNT(*) INTO v_active_cnt FROM enrollments WHERE student_id = v_cse001_id AND status = 'ACTIVE';
+    SELECT COUNT(*) INTO v_after_hist FROM enrollments WHERE student_id = v_cse001_id;
+    SELECT COUNT(*) INTO v_audit_after FROM audit_log;
 
-    DBMS_OUTPUT.PUT_LINE('PASS | Sem 3 status=' || v_old_status || ', Sem 4 status=' || v_new_status || ', total history rows=' || v_hist_cnt);
+    assert_true(
+        v_old_status = 'COMPLETED'
+        AND v_new_status = 'ACTIVE'
+        AND v_active_cnt = 1
+        AND v_after_hist = v_before_hist + 1
+        AND v_audit_after = v_audit_before,
+        'PROMO-T01',
+        'Valid Sem 3->4: old=' || v_old_status || ', new=' || v_new_status ||
+        ', active_cnt=' || v_active_cnt || ', history=' || v_before_hist || '->' || v_after_hist ||
+        ', audit_delta=' || (v_audit_after - v_audit_before)
+    );
     ROLLBACK TO sp_promo_t01;
 
-    DBMS_OUTPUT.PUT_LINE('=== PROMO-T02: Invalid Student ID (999999) ===');
+    -- -------------------------------------------------------------------------
+    -- PROMO-T02: Invalid Student ID (999999) -> ORA-20001
+    -- -------------------------------------------------------------------------
     BEGIN
         promote_student_semester(999999, v_sem4_id, NULL);
-        DBMS_OUTPUT.PUT_LINE('FAIL | Expected -20001');
+        assert_true(FALSE, 'PROMO-T02', 'Expected ORA-20001 for invalid student_id=999999, but succeeded');
     EXCEPTION
         WHEN OTHERS THEN
-            DBMS_OUTPUT.PUT_LINE(CASE WHEN SQLCODE = -20001 THEN 'PASS' ELSE 'FAIL' END || ' | ' || SQLERRM);
+            assert_true(SQLCODE = -20001, 'PROMO-T02', 'Invalid student_id rejected: ' || SQLERRM);
     END;
 
-    DBMS_OUTPUT.PUT_LINE('=== PROMO-T03: Invalid Target Semester ID (999999) ===');
+    -- -------------------------------------------------------------------------
+    -- PROMO-T03: Invalid Target Semester ID (999999) -> ORA-20005
+    -- -------------------------------------------------------------------------
     BEGIN
         promote_student_semester(v_cse001_id, 999999, NULL);
-        DBMS_OUTPUT.PUT_LINE('FAIL | Expected -20005');
+        assert_true(FALSE, 'PROMO-T03', 'Expected ORA-20005 for invalid semester_id=999999, but succeeded');
     EXCEPTION
         WHEN OTHERS THEN
-            DBMS_OUTPUT.PUT_LINE(CASE WHEN SQLCODE = -20005 THEN 'PASS' ELSE 'FAIL' END || ' | ' || SQLERRM);
+            assert_true(SQLCODE = -20005, 'PROMO-T03', 'Invalid target semester_id rejected: ' || SQLERRM);
     END;
 
-    DBMS_OUTPUT.PUT_LINE('=== PROMO-T04: Reject Promotion Beyond Semester 8 ===');
+    -- -------------------------------------------------------------------------
+    -- PROMO-T04: Reject Promotion Beyond Semester 8 -> ORA-20004
+    -- -------------------------------------------------------------------------
     BEGIN
         promote_student_semester(v_sem8_stu_id, v_sem4_id, NULL);
-        DBMS_OUTPUT.PUT_LINE('FAIL | Expected -20004');
+        assert_true(FALSE, 'PROMO-T04', 'Expected ORA-20004 for Sem 8 student, but succeeded');
     EXCEPTION
         WHEN OTHERS THEN
-            DBMS_OUTPUT.PUT_LINE(CASE WHEN SQLCODE = -20004 THEN 'PASS' ELSE 'FAIL' END || ' | ' || SQLERRM);
+            assert_true(SQLCODE = -20004, 'PROMO-T04', 'Sem 8 promotion rejected: ' || SQLERRM);
     END;
 
-    DBMS_OUTPUT.PUT_LINE('=== PROMO-T05: Reject Invalid Backward Transition (Sem 3 -> Sem 2) ===');
+    -- -------------------------------------------------------------------------
+    -- PROMO-T05A: Reject Backward Transition (Sem 3 -> Sem 2) -> ORA-20006
+    -- -------------------------------------------------------------------------
     BEGIN
         promote_student_semester(v_cse001_id, v_sem2_id, NULL);
-        DBMS_OUTPUT.PUT_LINE('FAIL | Expected -20006');
+        assert_true(FALSE, 'PROMO-T05A', 'Expected ORA-20006 for Sem 3->2, but succeeded');
     EXCEPTION
         WHEN OTHERS THEN
-            DBMS_OUTPUT.PUT_LINE(CASE WHEN SQLCODE = -20006 THEN 'PASS' ELSE 'FAIL' END || ' | ' || SQLERRM);
+            assert_true(SQLCODE = -20006, 'PROMO-T05A', 'Backward transition rejected: ' || SQLERRM);
     END;
 
-    DBMS_OUTPUT.PUT_LINE('=== PROMO-T06: Reject Duplicate Target Enrollment (Sem 5 already exists) ===');
-    SAVEPOINT sp_promo_t06;
-    INSERT INTO enrollments (student_id, semester_id, status) VALUES (v_cse001_id, v_sem5_id, 'COMPLETED');
+    -- -------------------------------------------------------------------------
+    -- PROMO-T05B: Reject Semester Skipping (Sem 3 -> Sem 7) -> ORA-20006
+    -- -------------------------------------------------------------------------
     BEGIN
-        promote_student_semester(v_cse001_id, v_sem5_id, NULL);
-        DBMS_OUTPUT.PUT_LINE('FAIL | Expected -20007');
+        promote_student_semester(v_cse001_id, v_sem7_id, NULL);
+        assert_true(FALSE, 'PROMO-T05B', 'Expected ORA-20006 for Sem 3->7 skip, but succeeded');
     EXCEPTION
         WHEN OTHERS THEN
-            DBMS_OUTPUT.PUT_LINE(CASE WHEN SQLCODE = -20007 THEN 'PASS' ELSE 'FAIL' END || ' | ' || SQLERRM);
+            assert_true(SQLCODE = -20006, 'PROMO-T05B', 'Semester skipping (3->7) rejected: ' || SQLERRM);
+    END;
+
+    -- -------------------------------------------------------------------------
+    -- PROMO-T06: Reject Duplicate Target Enrollment (Sem 4 already exists) -> ORA-20007
+    -- -------------------------------------------------------------------------
+    SAVEPOINT sp_promo_t06;
+    INSERT INTO enrollments (student_id, semester_id, status) VALUES (v_cse001_id, v_sem4_id, 'COMPLETED');
+    BEGIN
+        promote_student_semester(v_cse001_id, v_sem4_id, NULL);
+        assert_true(FALSE, 'PROMO-T06', 'Expected ORA-20007 for duplicate Sem 4 enrollment, but succeeded');
+    EXCEPTION
+        WHEN OTHERS THEN
+            assert_true(SQLCODE = -20007, 'PROMO-T06', 'Duplicate target enrollment rejected: ' || SQLERRM);
     END;
     ROLLBACK TO sp_promo_t06;
 
-    DBMS_OUTPUT.PUT_LINE('=== PROMO-T07 (T18): Failure After Closing Old Enrollment + ROLLBACK Restores Active Row ===');
-    SAVEPOINT sp_promo_t07;
+    -- -------------------------------------------------------------------------
+    -- PROMO-T07A (REAL PROCEDURE-LEVEL ROLLBACK + INVALID APP USER ID):
+    -- Calls promote_student_semester(CSE001, Sem 4, 999999).
+    -- Inside the actual procedure, Step 8 updates Sem 3 -> COMPLETED and Step 9
+    -- inserts Sem 4 -> ACTIVE, then Step 10 raises ORA-20008 for invalid app user.
+    -- Caller rolls back and verifies original Sem 3 ACTIVE row and zero unintended changes.
+    -- -------------------------------------------------------------------------
+    SAVEPOINT sp_promo_t07a;
     BEGIN
-        -- Simulate closing old enrollment, then failing during insert (invalid semester_id FK 999999)
+        promote_student_semester(v_cse001_id, v_sem4_id, 999999);
+        assert_true(FALSE, 'PROMO-T07A', 'Expected ORA-20008 for invalid p_app_user_id=999999, but succeeded');
+    EXCEPTION
+        WHEN OTHERS THEN
+            assert_true(SQLCODE = -20008, 'PROMO-T07A', 'Real procedure failure after enrollment DML caught: ' || SQLERRM);
+            ROLLBACK TO sp_promo_t07a;
+    END;
+
+    SELECT t.semester_number, e.status
+    INTO v_restored_sem, v_restored_stat
+    FROM enrollments e
+    JOIN semesters t ON t.semester_id = e.semester_id
+    WHERE e.student_id = v_cse001_id AND e.status = 'ACTIVE';
+
+    SELECT COUNT(*) INTO v_sem4_cnt FROM enrollments WHERE student_id = v_cse001_id AND semester_id = v_sem4_id;
+    SELECT COUNT(*) INTO v_after_hist FROM enrollments WHERE student_id = v_cse001_id;
+    SELECT COUNT(*) INTO v_audit_after FROM audit_log;
+
+    assert_true(
+        v_restored_sem = 3
+        AND v_restored_stat = 'ACTIVE'
+        AND v_sem4_cnt = 0
+        AND v_after_hist = v_before_hist
+        AND v_audit_after = v_audit_before,
+        'PROMO-T07A-RB',
+        'After procedure-level rollback: Sem ' || v_restored_sem || ' ' || v_restored_stat ||
+        ', Sem 4 rows=' || v_sem4_cnt || ', history=' || v_after_hist || ', audit_delta=' || (v_audit_after - v_audit_before)
+    );
+
+    -- -------------------------------------------------------------------------
+    -- PROMO-T07B (SIMULATED DML-LEVEL ROLLBACK - OUTSIDE PROCEDURE):
+    -- Retains direct DML simulation modeling a mid-transaction failure after
+    -- closing the old active row and before completing the new insert.
+    -- -------------------------------------------------------------------------
+    SAVEPOINT sp_promo_t07b;
+    BEGIN
         UPDATE enrollments SET status = 'COMPLETED'
         WHERE student_id = v_cse001_id AND status = 'ACTIVE';
 
         INSERT INTO enrollments (student_id, semester_id, status)
         VALUES (v_cse001_id, 999999, 'ACTIVE');
+        assert_true(FALSE, 'PROMO-T07B', 'Expected ORA-02291 in simulated DML rollback test, but succeeded');
     EXCEPTION
         WHEN OTHERS THEN
-            DBMS_OUTPUT.PUT_LINE('Simulated failure caught: ' || SQLERRM);
-            ROLLBACK TO sp_promo_t07;
+            assert_true(SQLCODE = -2291, 'PROMO-T07B', 'Simulated mid-transaction FK failure caught: ' || SQLERRM);
+            ROLLBACK TO sp_promo_t07b;
     END;
 
     SELECT t.semester_number INTO v_restored_sem
@@ -107,11 +219,94 @@ BEGIN
     JOIN semesters t ON t.semester_id = e.semester_id
     WHERE e.student_id = v_cse001_id AND e.status = 'ACTIVE';
 
-    DBMS_OUTPUT.PUT_LINE(
-        CASE WHEN v_restored_sem = 3 THEN 'PASS' ELSE 'FAIL' END ||
-        ' | After ROLLBACK, CSE001 active semester restored to Semester ' || v_restored_sem
+    assert_true(
+        v_restored_sem = 3,
+        'PROMO-T07B-RB',
+        'Simulated DML rollback restored CSE001 active semester to Semester ' || v_restored_sem
     );
 
+    -- -------------------------------------------------------------------------
+    -- PROMO-T08: Inactive Student Rejected -> ORA-20002
+    -- -------------------------------------------------------------------------
+    SAVEPOINT sp_promo_t08;
+    INSERT INTO students (register_number, student_name, email, department_id, status)
+    VALUES ('CSE_INACT_T08', 'Inactive Test Student', 'inact_t08@educore.example.org', v_cse_dept_id, 'INACTIVE')
+    RETURNING student_id INTO v_temp_stu_id;
+
+    INSERT INTO enrollments (student_id, semester_id, status)
+    VALUES (v_temp_stu_id, v_sem3_id, 'ACTIVE');
+
+    BEGIN
+        promote_student_semester(v_temp_stu_id, v_sem4_id, NULL);
+        assert_true(FALSE, 'PROMO-T08', 'Expected ORA-20002 for INACTIVE student, but succeeded');
+    EXCEPTION
+        WHEN OTHERS THEN
+            assert_true(SQLCODE = -20002, 'PROMO-T08', 'Inactive student rejected: ' || SQLERRM);
+    END;
+    ROLLBACK TO sp_promo_t08;
+
+    -- -------------------------------------------------------------------------
+    -- PROMO-T09: Student Without Active Enrollment Rejected -> ORA-20003
+    -- -------------------------------------------------------------------------
+    SAVEPOINT sp_promo_t09;
+    INSERT INTO students (register_number, student_name, email, department_id, status)
+    VALUES ('CSE_NOENR_T09', 'No Active Enrollment Student', 'noenr_t09@educore.example.org', v_cse_dept_id, 'ACTIVE')
+    RETURNING student_id INTO v_temp_stu_id;
+
+    BEGIN
+        promote_student_semester(v_temp_stu_id, v_sem4_id, NULL);
+        assert_true(FALSE, 'PROMO-T09', 'Expected ORA-20003 for student with no active enrollment, but succeeded');
+    EXCEPTION
+        WHEN OTHERS THEN
+            assert_true(SQLCODE = -20003, 'PROMO-T09', 'Student without active enrollment rejected: ' || SQLERRM);
+    END;
+    ROLLBACK TO sp_promo_t09;
+
+    -- -------------------------------------------------------------------------
+    -- PROMO-T10: Successful Promotion WITH Valid Authenticated App User (Audit Log Verified)
+    -- -------------------------------------------------------------------------
+    SAVEPOINT sp_promo_t10;
+    INSERT INTO users (username, password_hash, user_role)
+    VALUES ('promo_test_admin', 'synthetic_bcrypt_hash_placeholder', 'ADMIN')
+    RETURNING user_id INTO v_temp_user_id;
+
+    promote_student_semester(v_cse001_id, v_sem4_id, v_temp_user_id);
+
+    SELECT enrollment_id, status INTO v_new_enr_id, v_new_status
+    FROM enrollments WHERE student_id = v_cse001_id AND semester_id = v_sem4_id;
+
+    SELECT status INTO v_old_status
+    FROM enrollments WHERE student_id = v_cse001_id AND semester_id = v_sem3_id;
+
+    SELECT COUNT(*) INTO v_active_cnt
+    FROM enrollments WHERE student_id = v_cse001_id AND status = 'ACTIVE';
+
+    SELECT COUNT(*) INTO v_audit_match
+    FROM audit_log
+    WHERE user_id = v_temp_user_id
+      AND action_type = 'PROMOTE'
+      AND table_name = 'ENROLLMENTS'
+      AND record_id = v_new_enr_id;
+
+    assert_true(
+        v_old_status = 'COMPLETED'
+        AND v_new_status = 'ACTIVE'
+        AND v_active_cnt = 1
+        AND v_audit_match = 1,
+        'PROMO-T10',
+        'Valid app user audit log verified: old=' || v_old_status || ', new=' || v_new_status ||
+        ', active_cnt=' || v_active_cnt || ', matching_audit_rows=' || v_audit_match
+    );
+    ROLLBACK TO sp_promo_t10;
+
+    -- Final rollback to guarantee zero residual test state
     ROLLBACK;
+
+    DBMS_OUTPUT.PUT_LINE(RPAD('-', 110, '-'));
+    DBMS_OUTPUT.PUT_LINE('SUMMARY: PASSED=' || v_pass_count || ', FAILED=' || v_fail_count);
+
+    IF v_fail_count > 0 THEN
+        RAISE_APPLICATION_ERROR(-20999, v_fail_count || ' promotion test assertion(s) FAILED.');
+    END IF;
 END;
 /

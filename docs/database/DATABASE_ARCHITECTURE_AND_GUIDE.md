@@ -121,7 +121,7 @@ try (CallableStatement cs = conn.prepareCall("{ call promote_student_semester(?,
 - `20003`: Student has no `ACTIVE` enrollment
 - `20004`: Student is already in Semester 8 (cannot promote beyond Semester 8)
 - `20005`: Target semester not found
-- `20006`: Invalid semester transition (target must be > current semester and <= 8)
+- `20006`: Invalid semester transition (must promote sequentially: target must equal current semester + 1, within 1..8)
 - `20007`: Duplicate enrollment for target semester
 - `20008`: Invalid `p_app_user_id` supplied for audit logging
 
