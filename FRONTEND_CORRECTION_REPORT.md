@@ -89,3 +89,9 @@ Corrected frontend changes are committed and pushed only to `feature/frontend`. 
 
 Commit: `7500e2779944ad8623f80ecd9a336032db1b73eb`
 Commit URL: https://github.com/Vishwas-gits/Educore/commit/7500e2779944ad8623f80ecd9a336032db1b73eb
+
+## F05 follow-up
+
+Student, department, and semester request objects are now captured on the EDT before mutation workers start. Parsing failures are handled with friendly dialog messages. A mutation gate prevents duplicate student, department, semester, enrollment, and promotion submissions, and registered mutation controls are restored after completion or failure.
+
+New regression tests cover EDT request construction, duplicate mutation prevention, and mutation-gate recovery. `mvn clean test` reports 199 tests with 0 failures, 0 errors, and 0 skipped.

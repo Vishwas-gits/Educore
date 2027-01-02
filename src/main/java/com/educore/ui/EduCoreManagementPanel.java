@@ -30,7 +30,6 @@ import java.awt.Insets;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -70,6 +69,8 @@ public final class EduCoreManagementPanel extends JPanel {
     private final JTextArea dashboard = new JTextArea();
     private final JLabel status = new JLabel("Ready");
     private final boolean admin;
+    private final MutationGate mutationGate = new MutationGate();
+    private final List<JButton> mutationControls = new ArrayList<>();
 
     public EduCoreManagementPanel(UserSession session) {
         this.session = session;
@@ -154,6 +155,7 @@ public final class EduCoreManagementPanel extends JPanel {
             deactivate.addActionListener(event -> deactivateStudent());
             JButton delete = new JButton("Delete");
             delete.addActionListener(event -> deleteStudent());
+            registerMutationControls(add, edit, deactivate, delete);
             controls.add(add);
             controls.add(edit);
             controls.add(deactivate);
@@ -176,6 +178,7 @@ public final class EduCoreManagementPanel extends JPanel {
             edit.addActionListener(event -> editDepartment());
             JButton delete = new JButton("Delete department");
             delete.addActionListener(event -> deleteDepartment());
+            registerMutationControls(add, edit, delete);
             controls.add(add);
             controls.add(edit);
             controls.add(delete);
@@ -196,6 +199,7 @@ public final class EduCoreManagementPanel extends JPanel {
             edit.addActionListener(event -> editSemester());
             JButton delete = new JButton("Delete semester");
             delete.addActionListener(event -> deleteSemester());
+            registerMutationControls(add, edit, delete);
             controls.add(add);
             controls.add(edit);
             controls.add(delete);
@@ -216,6 +220,7 @@ public final class EduCoreManagementPanel extends JPanel {
             promote.addActionListener(event -> promoteStudent());
             JButton history = new JButton("Academic history");
             history.addActionListener(event -> showHistory());
+            registerMutationControls(enroll, promote);
             controls.add(enroll);
             controls.add(promote);
             controls.add(history);
@@ -291,7 +296,14 @@ public final class EduCoreManagementPanel extends JPanel {
     private void addStudent() {
         StudentForm form = StudentForm.create(departmentRows);
         if (!form.showDialog(this, "Add student")) return;
-        runMutation("Adding student", () -> students.createStudent(form.createRequest()), ignored -> {
+        StudentCreateRequest request;
+        try {
+            request = EdtRequestCapture.capture(form::createRequest);
+        } catch (RuntimeException ex) {
+            showError(ex);
+            return;
+        }
+        runMutation("Adding student", () -> students.createStudent(request), ignored -> {
             showInfo("Student added.");
             searchStudents();
         });
@@ -302,7 +314,14 @@ public final class EduCoreManagementPanel extends JPanel {
         if (selected == null) return;
         StudentForm form = StudentForm.edit(selected, departmentRows);
         if (!form.showDialog(this, "Edit student")) return;
-        runMutation("Updating student", () -> students.updateStudent(selected.studentId(), form.updateRequest()), ignored -> {
+        StudentUpdateRequest request;
+        try {
+            request = EdtRequestCapture.capture(form::updateRequest);
+        } catch (RuntimeException ex) {
+            showError(ex);
+            return;
+        }
+        runMutation("Updating student", () -> students.updateStudent(selected.studentId(), request), ignored -> {
             showInfo("Student updated.");
             searchStudents();
         });
@@ -334,7 +353,8 @@ public final class EduCoreManagementPanel extends JPanel {
     private void addDepartment() {
         DepartmentForm form = DepartmentForm.create();
         if (!form.showDialog(this, "Add department")) return;
-        runMutation("Adding department", () -> departments.createDepartment(form.request()), ignored -> {
+        DepartmentRequest request = EdtRequestCapture.capture(form::request);
+        runMutation("Adding department", () -> departments.createDepartment(request), ignored -> {
             loadReferences();
             loadReports();
         });
@@ -345,7 +365,8 @@ public final class EduCoreManagementPanel extends JPanel {
         if (selected == null) return;
         DepartmentForm form = DepartmentForm.edit(selected);
         if (!form.showDialog(this, "Edit department")) return;
-        runMutation("Updating department", () -> departments.updateDepartment(selected.departmentId(), form.request()), ignored -> {
+        DepartmentRequest request = EdtRequestCapture.capture(form::request);
+        runMutation("Updating department", () -> departments.updateDepartment(selected.departmentId(), request), ignored -> {
             loadReferences();
             loadReports();
         });
@@ -366,7 +387,14 @@ public final class EduCoreManagementPanel extends JPanel {
     private void addSemester() {
         SemesterForm form = SemesterForm.create();
         if (!form.showDialog(this, "Add semester")) return;
-        runMutation("Adding semester", () -> semesters.createSemester(form.request()), ignored -> {
+        SemesterRequest request;
+        try {
+            request = EdtRequestCapture.capture(form::request);
+        } catch (RuntimeException ex) {
+            showError(ex);
+            return;
+        }
+        runMutation("Adding semester", () -> semesters.createSemester(request), ignored -> {
             loadReferences();
             loadReports();
         });
@@ -377,7 +405,14 @@ public final class EduCoreManagementPanel extends JPanel {
         if (selected == null) return;
         SemesterForm form = SemesterForm.edit(selected);
         if (!form.showDialog(this, "Edit semester")) return;
-        runMutation("Updating semester", () -> semesters.updateSemester(selected.semesterId(), form.request()), ignored -> {
+        SemesterRequest request;
+        try {
+            request = EdtRequestCapture.capture(form::request);
+        } catch (RuntimeException ex) {
+            showError(ex);
+            return;
+        }
+        runMutation("Updating semester", () -> semesters.updateSemester(selected.semesterId(), request), ignored -> {
             loadReferences();
             loadReports();
         });
@@ -492,7 +527,49 @@ public final class EduCoreManagementPanel extends JPanel {
 
     private <T> void runMutation(String message, SupplierWithException<T> operation,
                                   java.util.function.Consumer<T> success) {
-        run(message, operation, success);
+        if (!mutationGate.tryBegin()) {
+            setStatus("An operation is already in progress.");
+            return;
+        }
+        int token = generation.get();
+        setMutationControlsEnabled(false);
+        setStatus(message + "...");
+        new SwingWorker<T, Void>() {
+            @Override protected T doInBackground() throws Exception {
+                return operation.get();
+            }
+            @Override protected void done() {
+                boolean current = token == generation.get();
+                if (current) {
+                    try {
+                        success.accept(get());
+                        setStatus("Ready");
+                    } catch (java.util.concurrent.CancellationException ex) {
+                        setStatus("Cancelled");
+                    } catch (java.util.concurrent.ExecutionException ex) {
+                        showError(ex.getCause());
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        setStatus("Interrupted");
+                    } finally {
+                        mutationGate.end();
+                        setMutationControlsEnabled(true);
+                    }
+                } else {
+                    mutationGate.end();
+                }
+            }
+        }.execute();
+    }
+
+    private void registerMutationControls(JButton... controls) {
+        mutationControls.addAll(List.of(controls));
+    }
+
+    private void setMutationControlsEnabled(boolean enabled) {
+        for (JButton control : mutationControls) {
+            control.setEnabled(enabled);
+        }
     }
 
     private void setStatus(String text) {
@@ -784,7 +861,13 @@ public final class EduCoreManagementPanel extends JPanel {
             addFormRow(panel, c, row, "Term", termField);
             if (JOptionPane.showConfirmDialog(parent, panel, title, JOptionPane.OK_CANCEL_OPTION)
                 != JOptionPane.OK_OPTION) return false;
-            number = Integer.valueOf(numberField.getText().strip());
+            try {
+                number = Integer.valueOf(numberField.getText().strip());
+            } catch (NumberFormatException ex) {
+                JOptionPane.showMessageDialog(parent, "Semester number must be a whole number.",
+                    "EduCore", JOptionPane.ERROR_MESSAGE);
+                return false;
+            }
             year = yearField.getText().strip();
             term = termField.getText().strip();
             return true;
