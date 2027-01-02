@@ -1,10 +1,13 @@
 package com.educore.ui;
 
+import com.educore.model.Batch;
+import com.educore.model.DashboardSummary;
 import com.educore.model.Department;
 import com.educore.model.DepartmentRequest;
 import com.educore.model.DepartmentStudentCount;
 import com.educore.model.Enrollment;
 import com.educore.model.EnrollmentCreateRequest;
+import com.educore.model.Section;
 import com.educore.model.Semester;
 import com.educore.model.SemesterRequest;
 import com.educore.model.SemesterStudentCount;
@@ -12,14 +15,19 @@ import com.educore.model.Student;
 import com.educore.model.StudentCreateRequest;
 import com.educore.model.StudentUpdateRequest;
 import com.educore.service.AcademicTermPolicy;
+import com.educore.service.ArrearService;
+import com.educore.service.BatchService;
 import com.educore.service.DepartmentService;
 import com.educore.service.EnrollmentService;
 import com.educore.service.PromotionService;
 import com.educore.service.ReportService;
+import com.educore.service.SectionService;
 import com.educore.service.SemesterService;
 import com.educore.service.StudentService;
+import com.educore.service.SubjectService;
 import com.educore.service.UserSession;
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -53,14 +61,24 @@ public final class EduCoreManagementPanel extends JPanel {
     private final EnrollmentService enrollments;
     private final PromotionService promotions;
     private final ReportService reports;
+    private final BatchService batches;
+    private final SectionService sections;
+    private final SubjectService subjects;
+    private final ArrearService arrears;
     private final AtomicInteger generation = new AtomicInteger();
     private final List<Student> studentRows = new ArrayList<>();
     private final List<Department> departmentRows = new ArrayList<>();
     private final List<Semester> semesterRows = new ArrayList<>();
+    private final List<Batch> batchRows = new ArrayList<>();
+    private final List<Section> sectionRows = new ArrayList<>();
     private final List<Enrollment> enrollmentRows = new ArrayList<>();
     private final JTextField studentSearch = new JTextField();
     private final JComboBox<DepartmentOption> departmentFilter = new JComboBox<>();
     private final JComboBox<SemesterOption> semesterFilter = new JComboBox<>();
+    private final JComboBox<AcademicStructurePanels.IdLabel> studentBatchFilter = new JComboBox<>();
+    private final JComboBox<AcademicStructurePanels.IdLabel> studentSectionFilter = new JComboBox<>();
+    private final JComboBox<String> studentStatusFilter = new JComboBox<>(new String[]{"All status", "ACTIVE", "INACTIVE", "GRADUATED"});
+    private final JComboBox<String> studentArrearFilter = new JComboBox<>(new String[]{"All arrears", "HAS_ARREARS", "NO_ARREARS"});
     private final JLabel studentResults = new JLabel(" ");
     private int searchVersion;
     private int reportVersion;
@@ -73,6 +91,14 @@ public final class EduCoreManagementPanel extends JPanel {
     private final boolean admin;
     private final MutationGate mutationGate = new MutationGate();
     private final List<JButton> mutationControls = new ArrayList<>();
+    private final AcademicStructurePanels.BatchesPanel batchesPanel;
+    private final AcademicStructurePanels.SectionsPanel sectionsPanel;
+    private final AcademicStructurePanels.SubjectsPanel subjectsPanel;
+    private final ArrearManagementPanel arrearsPanel;
+    private final SelectivePromotionPanel promotionPanel;
+    private final AcademicReportsPanel reportsPanel;
+    private final CardLayout screenCards = new CardLayout();
+    private final JPanel screenHost = new JPanel(screenCards);
 
     public EduCoreManagementPanel(UserSession session) {
         this.session = session;
@@ -82,22 +108,72 @@ public final class EduCoreManagementPanel extends JPanel {
         this.enrollments = new EnrollmentService(session);
         this.promotions = new PromotionService(session);
         this.reports = new ReportService(session);
+        this.batches = new BatchService(session);
+        this.sections = new SectionService(session);
+        this.subjects = new SubjectService(session);
+        this.arrears = new ArrearService(session);
         this.admin = UiPermissions.canManage(session);
-        setLayout(new BorderLayout());
-        setBorder(BorderFactory.createEmptyBorder(0, 18, 8, 18));
+
+        Runnable refreshAll = () -> { loadReferences(); loadReports(); searchStudents(); };
+        this.batchesPanel = new AcademicStructurePanels.BatchesPanel(batches, admin, this::setStatus, refreshAll);
+        this.sectionsPanel = new AcademicStructurePanels.SectionsPanel(sections, departments, batches, admin, this::setStatus, refreshAll);
+        this.subjectsPanel = new AcademicStructurePanels.SubjectsPanel(subjects, departments, admin, this::setStatus);
+        this.arrearsPanel = new ArrearManagementPanel(arrears, students, enrollments, departments, batches, sections, subjects, admin, this::setStatus, refreshAll);
+        this.promotionPanel = new SelectivePromotionPanel(promotions, departments, batches, sections, admin, this::setStatus, refreshAll);
+        this.reportsPanel = new AcademicReportsPanel(reports, arrears, promotions, students, this::setStatus);
+
+        setLayout(new BorderLayout(10, 0));
+        setBorder(BorderFactory.createEmptyBorder(0, 14, 8, 14));
         add(header(), BorderLayout.NORTH);
-        JTabbedPane tabs = new JTabbedPane();
-        tabs.addTab("Dashboard", dashboard);
-        tabs.addTab("Students", studentPanel());
-        tabs.addTab("Departments", departmentPanel());
-        tabs.addTab("Semesters", semesterPanel());
-        tabs.addTab("Enrollment", enrollmentPanel());
-        add(tabs, BorderLayout.CENTER);
+
+        screenHost.add(dashboard, "Dashboard");
+        screenHost.add(studentPanel(), "Students");
+        screenHost.add(departmentPanel(), "Departments");
+        screenHost.add(batchesPanel, "Batches");
+        screenHost.add(sectionsPanel, "Sections");
+        screenHost.add(semesterPanel(), "Semesters");
+        screenHost.add(subjectsPanel, "Subjects");
+        screenHost.add(enrollmentPanel(), "Enrollment");
+        screenHost.add(arrearsPanel, "Arrears");
+        screenHost.add(promotionPanel, "Promotion");
+        screenHost.add(reportsPanel, "Reports");
+
+        add(sidebarNav(), BorderLayout.WEST);
+        add(screenHost, BorderLayout.CENTER);
         add(status, BorderLayout.SOUTH);
         applyTheme(false);
         loadReferences();
         loadReports();
         searchStudents();
+    }
+
+    private JComponent sidebarNav() {
+        JPanel nav = new ManagementStyle.Card(8);
+        nav.setLayout(new GridLayout(11, 1, 0, 5));
+        nav.setPreferredSize(new Dimension(164, 480));
+        String[] screens = {
+            "Dashboard", "Students", "Departments", "Batches", "Sections",
+            "Semesters", "Subjects", "Enrollment", "Arrears", "Promotion", "Reports"
+        };
+        for (String name : screens) {
+            JButton btn = new JButton(name);
+            btn.setHorizontalAlignment(javax.swing.SwingConstants.LEFT);
+            btn.addActionListener(e -> {
+                screenCards.show(screenHost, name);
+                switch (name) {
+                    case "Dashboard" -> loadReports();
+                    case "Batches" -> batchesPanel.reload();
+                    case "Sections" -> sectionsPanel.reload();
+                    case "Subjects" -> subjectsPanel.reload();
+                    case "Arrears" -> arrearsPanel.reload();
+                    case "Promotion" -> promotionPanel.reload();
+                    case "Reports" -> reportsPanel.reload();
+                    default -> {}
+                }
+            });
+            nav.add(btn);
+        }
+        return nav;
     }
 
     public void invalidatePendingResults() {
@@ -123,10 +199,15 @@ public final class EduCoreManagementPanel extends JPanel {
     private JPanel studentPanel() {
         JPanel panel = new JPanel(new BorderLayout(8, 8));
         panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
-        JPanel filters = new JPanel(new GridLayout(1, 3, 12, 0));
+        JPanel filters = new JPanel(new GridLayout(2, 4, 8, 6));
         filters.add(filterField("Name/register", studentSearch));
         filters.add(filterField("Department", departmentFilter));
+        filters.add(filterField("Batch", studentBatchFilter));
+        filters.add(filterField("Section", studentSectionFilter));
         filters.add(filterField("Semester", semesterFilter));
+        filters.add(filterField("Status", studentStatusFilter));
+        filters.add(filterField("Arrears", studentArrearFilter));
+        filters.add(new JPanel());
         JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3));
         studentSearch.addActionListener(event -> searchStudents());
         JButton search = new JButton("Search");
@@ -230,15 +311,21 @@ public final class EduCoreManagementPanel extends JPanel {
     }
 
     private void loadReferences() {
-        run("Loading departments and semesters", () -> {
+        run("Loading academic references", () -> {
             List<Department> ds = departments.listDepartments();
             List<Semester> ss = semesters.listSemesters();
-            return new ReferenceData(ds, ss);
+            List<Batch> bs = batches.findAll();
+            List<Section> secs = sections.findAll();
+            return new ReferenceData(ds, ss, bs, secs);
         }, data -> {
             departmentRows.clear();
             departmentRows.addAll(data.departments);
             semesterRows.clear();
             semesterRows.addAll(data.semesters);
+            batchRows.clear();
+            batchRows.addAll(data.batches);
+            sectionRows.clear();
+            sectionRows.addAll(data.sections);
             Long previousDepartment = selectedDepartmentId();
             Long previousSemester = selectedSemesterId();
             departmentFilter.removeAllItems();
@@ -247,6 +334,10 @@ public final class EduCoreManagementPanel extends JPanel {
             semesterFilter.removeAllItems();
             semesterFilter.addItem(SemesterOption.ALL);
             semesterRows.forEach(s -> semesterFilter.addItem(new SemesterOption(s)));
+            AcademicStructurePanels.refreshCombo(studentBatchFilter, "All batches",
+                batchRows.stream().map(b -> new AcademicStructurePanels.IdLabel(b.batchId(), b.label())).toList());
+            AcademicStructurePanels.refreshCombo(studentSectionFilter, "All sections",
+                sectionRows.stream().map(s -> new AcademicStructurePanels.IdLabel(s.sectionId(), s.displayLabel())).toList());
             for (int i = 1; i < departmentFilter.getItemCount(); i++) {
                 if (departmentFilter.getItemAt(i).id.equals(previousDepartment)) departmentFilter.setSelectedIndex(i);
             }
@@ -264,22 +355,28 @@ public final class EduCoreManagementPanel extends JPanel {
         run(() -> version == reportVersion, "Loading dashboard reports", () -> {
             List<DepartmentStudentCount> dc = reports.getDepartmentStudentCounts();
             List<SemesterStudentCount> sc = reports.getCurrentSemesterStudentCounts();
-            return new ReportData(dc, sc);
+            DashboardSummary summary = reports.getDashboardSummary();
+            return new ReportData(dc, sc, summary);
         }, data -> {
             dashboard.updateReports(data.departments, data.semesters);
+            dashboard.updateSummary(data.summary);
         });
     }
 
     private void searchStudents() {
         Long departmentId = selectedDepartmentId();
         Long semesterId = selectedSemesterId();
+        Long batchId = AcademicStructurePanels.selectedId(studentBatchFilter);
+        Long sectionId = AcademicStructurePanels.selectedId(studentSectionFilter);
+        String st = studentStatusFilter.getSelectedIndex() == 0 ? null : (String) studentStatusFilter.getSelectedItem();
+        String arr = studentArrearFilter.getSelectedIndex() == 0 ? null : (String) studentArrearFilter.getSelectedItem();
         String keyword = studentSearch.getText();
         int version = ++searchVersion;
         studentResults.setText(" ");
         studentRows.clear();
         studentTable.setModel(new StudentTableModel(studentRows));
         run(() -> version == searchVersion, "Searching students",
-                () -> students.searchBySemesterId(keyword, departmentId, semesterId), data -> {
+                () -> students.searchFiltered(keyword, departmentId, batchId, sectionId, null, semesterId, st, arr), data -> {
             studentRows.addAll(data);
             studentTable.setModel(new StudentTableModel(studentRows));
             studentResults.setText(resultSummary(data.size()));
@@ -308,7 +405,7 @@ public final class EduCoreManagementPanel extends JPanel {
     }
 
     private void addStudent() {
-        StudentForm form = StudentForm.create(departmentRows);
+        StudentForm form = StudentForm.create(departmentRows, sectionRows);
         if (!form.showDialog(this, "Add student")) return;
         StudentCreateRequest request;
         try {
@@ -318,6 +415,7 @@ public final class EduCoreManagementPanel extends JPanel {
             return;
         }
         runMutation("Adding student", () -> students.createStudent(request), ignored -> {
+            loadReferences();
             studentChanged("Student added.");
         });
     }
@@ -664,11 +762,17 @@ public final class EduCoreManagementPanel extends JPanel {
         T get() throws Exception;
     }
 
-    private record ReferenceData(List<Department> departments, List<Semester> semesters) {
+    private record ReferenceData(
+            List<Department> departments,
+            List<Semester> semesters,
+            List<Batch> batches,
+            List<Section> sections) {
     }
 
-    private record ReportData(List<DepartmentStudentCount> departments,
-                              List<SemesterStudentCount> semesters) {
+    private record ReportData(
+            List<DepartmentStudentCount> departments,
+            List<SemesterStudentCount> semesters,
+            DashboardSummary summary) {
     }
 
     private record DepartmentOption(Long id, String label) {
@@ -693,7 +797,9 @@ public final class EduCoreManagementPanel extends JPanel {
     }
 
     private static final class StudentTableModel extends AbstractTableModel {
-        private final String[] columns = {"Register no.", "Name", "Department", "Semester", "Status"};
+        private final String[] columns = {
+            "Register no.", "Name", "Dept", "Section", "Batch", "Year", "Semester", "Arrears", "Status", "Eligibility"
+        };
         private final List<Student> rows;
         private StudentTableModel(List<Student> rows) {
             this.rows = rows;
@@ -707,8 +813,13 @@ public final class EduCoreManagementPanel extends JPanel {
                 case 0 -> s.registerNumber();
                 case 1 -> s.studentName();
                 case 2 -> s.departmentCode();
-                case 3 -> s.currentSemesterLabel();
-                default -> s.status();
+                case 3 -> s.sectionLabel();
+                case 4 -> s.batchLabel();
+                case 5 -> s.yearOfStudyLabel();
+                case 6 -> s.currentSemesterLabel();
+                case 7 -> Integer.toString(s.pendingArrearCount());
+                case 8 -> s.status();
+                default -> s.promotionEligibilityLabel();
             };
         }
     }
@@ -775,10 +886,13 @@ public final class EduCoreManagementPanel extends JPanel {
         private final JTextField phone = new JTextField();
         private final JTextField dateOfBirth = new JTextField();
         private final JComboBox<DepartmentOption> department = new JComboBox<>();
+        private final JComboBox<AcademicStructurePanels.IdLabel> sectionBox = new JComboBox<>();
+        private final List<Section> allSections;
         private final boolean editing;
 
-        private StudentForm(Student student, List<Department> departments, boolean editing) {
+        private StudentForm(Student student, List<Department> departments, List<Section> sections, boolean editing) {
             this.editing = editing;
+            this.allSections = sections == null ? List.of() : sections;
             if (student != null) {
                 register.setText(student.registerNumber());
                 name.setText(student.studentName());
@@ -795,15 +909,34 @@ public final class EduCoreManagementPanel extends JPanel {
                         break;
                     }
                 }
+                if (student.sectionId() != null) {
+                    department.setEnabled(false);
+                }
+            }
+            department.addActionListener(e -> syncCompatibleSections());
+            syncCompatibleSections();
+        }
+
+        private void syncCompatibleSections() {
+            sectionBox.removeAllItems();
+            sectionBox.addItem(new AcademicStructurePanels.IdLabel(null, "Unassigned (optional)"));
+            DepartmentOption dept = (DepartmentOption) department.getSelectedItem();
+            if (dept == null || dept.id == null) return;
+            for (Section s : allSections) {
+                if (dept.id.equals(s.departmentId()) && s.isActive() && !s.isFull()) {
+                    sectionBox.addItem(new AcademicStructurePanels.IdLabel(
+                        s.sectionId(), s.displayLabel() + " — " + s.capacitySummary()
+                    ));
+                }
             }
         }
 
-        static StudentForm create(List<Department> departments) {
-            return new StudentForm(null, departments, false);
+        static StudentForm create(List<Department> departments, List<Section> sections) {
+            return new StudentForm(null, departments, sections, false);
         }
 
         static StudentForm edit(Student student, List<Department> departments) {
-            return new StudentForm(student, departments, true);
+            return new StudentForm(student, departments, List.of(), true);
         }
 
         boolean showDialog(Component parent, String title) {
@@ -824,13 +957,17 @@ public final class EduCoreManagementPanel extends JPanel {
             addRow(panel, c, 3, "Phone", phone);
             addRow(panel, c, 4, "Date of birth (YYYY-MM-DD)", dateOfBirth);
             addRow(panel, c, 5, "Department", department);
+            if (!editing) {
+                addRow(panel, c, 6, "Section & Batch (permanent)", sectionBox);
+            }
             return panel;
         }
 
         StudentCreateRequest createRequest() {
             DepartmentOption option = (DepartmentOption) department.getSelectedItem();
+            Long secId = AcademicStructurePanels.selectedId(sectionBox);
             return new StudentCreateRequest(register.getText().strip(), name.getText().strip(),
-                emptyToNull(email.getText()), emptyToNull(phone.getText()), parseDate(), option.id);
+                emptyToNull(email.getText()), emptyToNull(phone.getText()), parseDate(), option.id, secId);
         }
 
         StudentUpdateRequest updateRequest() {

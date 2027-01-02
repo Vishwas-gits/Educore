@@ -1,5 +1,6 @@
 package com.educore.ui;
 
+import com.educore.model.DashboardSummary;
 import com.educore.model.DepartmentStudentCount;
 import com.educore.model.SemesterStudentCount;
 import java.awt.BorderLayout;
@@ -8,27 +9,43 @@ import java.util.List;
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 
-/** Read-only presentation of the two report queries. */
+/** Read-only presentation of dynamic academic KPIs and core report tables. */
 final class ManagementDashboard extends JPanel {
     private final JLabel students = new JLabel("...");
+    private final JLabel activeStudents = new JLabel("...");
     private final JLabel active = new JLabel("...");
     private final JLabel departments = new JLabel("...");
+    private final JLabel batches = new JLabel("...");
+    private final JLabel sections = new JLabel("...");
+    private final JLabel arrearStudents = new JLabel("...");
+    private final JLabel pendingArrears = new JLabel("...");
+    private final JLabel promoEligible = new JLabel("...");
+    private final JLabel graduated = new JLabel("...");
     private final JTable departmentTable = new JTable();
     private final JTable semesterTable = new JTable();
 
     ManagementDashboard(Runnable refresh) {
-        super(new BorderLayout(12, 14));
-        setBorder(BorderFactory.createEmptyBorder(14, 0, 0, 0));
-        JPanel metrics = new JPanel(new GridLayout(1, 3, 12, 0));
+        super(new BorderLayout(12, 12));
+        setBorder(BorderFactory.createEmptyBorder(12, 0, 0, 0));
+
+        JPanel metrics = new JPanel(new GridLayout(2, 5, 10, 10));
         metrics.add(metric("Total students", students));
+        metrics.add(metric("Active students", activeStudents));
         metrics.add(metric("Active enrollments", active));
         metrics.add(metric("Departments", departments));
+        metrics.add(metric("Admission batches", batches));
+        metrics.add(metric("Sections", sections));
+        metrics.add(metric("Students w/ arrears", arrearStudents));
+        metrics.add(metric("Pending arrears", pendingArrears));
+        metrics.add(metric("Promotion-eligible", promoEligible));
+        metrics.add(metric("Graduated students", graduated));
         add(metrics, BorderLayout.NORTH);
 
         JPanel reports = new JPanel(new GridLayout(1, 2, 14, 0));
         reports.add(section("Students by department", departmentTable));
         reports.add(section("Active enrollments by semester", semesterTable));
         add(reports, BorderLayout.CENTER);
+
         JButton button = new JButton("Refresh reports");
         button.addActionListener(event -> refresh.run());
         JPanel footer = new JPanel(new BorderLayout());
@@ -37,7 +54,7 @@ final class ManagementDashboard extends JPanel {
     }
 
     private static JPanel metric(String title, JLabel value) {
-        JPanel card = new ManagementStyle.Card(14);
+        JPanel card = new ManagementStyle.Card(10);
         value.putClientProperty("style", "metric");
         value.getAccessibleContext().setAccessibleName(title);
         card.add(new JLabel(title), BorderLayout.NORTH);
@@ -76,10 +93,25 @@ final class ManagementDashboard extends JPanel {
         departments.setText(Integer.toString(dept.size()));
         departmentTable.setModel(byDepartment);
         semesterTable.setModel(bySemester);
-        departmentTable.getColumnModel().getColumn(1).setPreferredWidth(330);
-        semesterTable.getColumnModel().getColumn(1).setPreferredWidth(130);
+        departmentTable.getColumnModel().getColumn(1).setPreferredWidth(260);
+        semesterTable.getColumnModel().getColumn(1).setPreferredWidth(110);
         for (JTable table : List.of(departmentTable, semesterTable)) {
             table.getTableHeader().setReorderingAllowed(false);
         }
+    }
+
+    void updateSummary(DashboardSummary summary) {
+        if (summary == null) {
+            return;
+        }
+        students.setText(Long.toString(summary.totalStudents()));
+        activeStudents.setText(Long.toString(summary.activeStudents()));
+        departments.setText(Long.toString(summary.departmentCount()));
+        batches.setText(Long.toString(summary.batchCount()));
+        sections.setText(Long.toString(summary.sectionCount()));
+        arrearStudents.setText(Long.toString(summary.studentsWithPendingArrears()));
+        pendingArrears.setText(Long.toString(summary.totalPendingSubjectArrears()));
+        promoEligible.setText(Long.toString(summary.promotionEligibleStudents()));
+        graduated.setText(Long.toString(summary.graduatedStudents()));
     }
 }

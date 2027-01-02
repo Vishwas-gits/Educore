@@ -119,8 +119,12 @@ public final class EduCoreApplication {
             .map(student -> new EduCoreFrontend.Student(
                 student.registerNumber(),
                 student.studentName(),
-                student.departmentCode(),
-                student.currentSemesterLabel(),
+                student.sectionName() != null
+                    ? student.departmentCode() + "-" + student.sectionName() + " (" + student.batchLabel() + ")"
+                    : student.departmentCode(),
+                student.currentSemesterLabel() + (student.pendingArrearCount() > 0
+                    ? " | " + student.pendingArrearCount() + " Arrear(s)"
+                    : ""),
                 null,
                 null,
                 student.status()))
