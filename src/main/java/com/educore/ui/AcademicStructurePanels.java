@@ -18,12 +18,18 @@ import java.awt.GridLayout;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 
-/** Modular Swing panels for Batches, Sections, and Subjects + Curriculum Mapping. */
+/**
+ * Modular, EDT-safe Swing panels for Batches, Sections, and Subjects + Curriculum Mapping.
+ * All Swing component values are captured on the EDT before background JDBC work,
+ * stale responses are discarded via version counters, and logout invalidates all in-flight tasks.
+ */
 final class AcademicStructurePanels {
 
     private AcademicStructurePanels() {
@@ -37,14 +43,20 @@ final class AcademicStructurePanels {
 
     static <T> void runAsync(
             JComponent parent,
+            IntSupplier generationSupplier,
+            BooleanSupplier stillCurrent,
             Consumer<String> status,
             String message,
             Supplier<T> work,
             Consumer<T> onSuccess) {
+        int token = generationSupplier.getAsInt();
         status.accept(message + "...");
         new SwingWorker<T, Void>() {
             @Override protected T doInBackground() { return work.get(); }
             @Override protected void done() {
+                if (token != generationSupplier.getAsInt() || !stillCurrent.getAsBoolean()) {
+                    return;
+                }
                 try {
                     onSuccess.accept(get());
                     status.accept("Ready");
@@ -65,21 +77,73 @@ final class AcademicStructurePanels {
         }.execute();
     }
 
+    static <T> void runMutationAsync(
+            JComponent parent,
+            IntSupplier generationSupplier,
+            MutationGate gate,
+            List<JButton> controls,
+            Consumer<String> status,
+            String message,
+            Supplier<T> work,
+            Consumer<T> onSuccess) {
+        if (!gate.tryBegin()) {
+            return;
+        }
+        int token = generationSupplier.getAsInt();
+        controls.forEach(b -> b.setEnabled(false));
+        status.accept(message + "...");
+        new SwingWorker<T, Void>() {
+            @Override protected T doInBackground() { return work.get(); }
+            @Override protected void done() {
+                boolean active = (token == generationSupplier.getAsInt());
+                try {
+                    if (active) {
+                        onSuccess.accept(get());
+                        status.accept("Ready");
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    if (active) status.accept("Cancelled");
+                } catch (ExecutionException ex) {
+                    if (active) {
+                        Throwable cause = ex.getCause() == null ? ex : ex.getCause();
+                        status.accept("Action failed");
+                        JOptionPane.showMessageDialog(
+                            parent,
+                            UiErrorFormatter.friendlyMessage(cause),
+                            "EduCore",
+                            JOptionPane.ERROR_MESSAGE
+                        );
+                    }
+                } finally {
+                    gate.end();
+                    if (active) {
+                        controls.forEach(b -> b.setEnabled(true));
+                    }
+                }
+            }
+        }.execute();
+    }
+
     // =========================================================================
     // 1. BATCHES PANEL
     // =========================================================================
     static final class BatchesPanel extends JPanel {
         private final BatchService batchService;
-        private final boolean admin;
+        private final IntSupplier generation;
         private final Consumer<String> status;
         private final Runnable onDataChanged;
+        private final MutationGate gate = new MutationGate();
+        private final List<JButton> mutationButtons = new ArrayList<>();
         private final JTable table = new JTable();
         private final List<Batch> rows = new ArrayList<>();
+        private int loadVersion;
 
-        BatchesPanel(BatchService batchService, boolean admin, Consumer<String> status, Runnable onDataChanged) {
+        BatchesPanel(BatchService batchService, boolean admin, IntSupplier generation,
+                     Consumer<String> status, Runnable onDataChanged) {
             super(new BorderLayout(8, 8));
             this.batchService = batchService;
-            this.admin = admin;
+            this.generation = generation;
             this.status = status;
             this.onDataChanged = onDataChanged;
             setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
@@ -95,6 +159,7 @@ final class AcademicStructurePanels {
                 deactivate.addActionListener(e -> deactivateSelected());
                 JButton delete = new JButton("Delete");
                 delete.addActionListener(e -> deleteSelected());
+                mutationButtons.addAll(List.of(add, deactivate, delete));
                 controls.add(add);
                 controls.add(deactivate);
                 controls.add(delete);
@@ -105,34 +170,38 @@ final class AcademicStructurePanels {
         }
 
         void reload() {
-            runAsync(this, status, "Loading admission batches", batchService::findAll, data -> {
-                rows.clear();
-                rows.addAll(data);
-                var model = readOnlyModel("Batch", "Admission Year", "Graduation Year", "Status");
-                for (Batch b : rows) {
-                    model.addRow(new Object[]{b.label(), b.admissionYear(), b.graduationYear(), b.status()});
-                }
-                table.setModel(model);
-            });
+            int v = ++loadVersion;
+            runAsync(this, generation, () -> v == loadVersion, status, "Loading admission batches",
+                batchService::findAll, data -> {
+                    rows.clear();
+                    rows.addAll(data);
+                    var model = readOnlyModel("Batch", "Admission Year", "Graduation Year", "Status");
+                    for (Batch b : rows) {
+                        model.addRow(new Object[]{b.label(), b.admissionYear(), b.graduationYear(), b.status()});
+                    }
+                    table.setModel(model);
+                });
         }
 
         private void addBatch() {
             JTextField admField = new JTextField("2026");
             JTextField gradField = new JTextField("2030");
             JPanel form = new JPanel(new GridLayout(0, 2, 8, 8));
-            form.add(new JLabel("Admission Year (YYYY):"));
-            form.add(admField);
-            form.add(new JLabel("Graduation Year (YYYY):"));
-            form.add(gradField);
+            form.add(new JLabel("Admission Year (YYYY):")); form.add(admField);
+            form.add(new JLabel("Graduation Year (YYYY):")); form.add(gradField);
             if (JOptionPane.showConfirmDialog(this, form, "Add Admission Batch",
                     JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) {
                 return;
             }
             try {
-                int adm = Integer.parseInt(admField.getText().strip());
-                int grad = Integer.parseInt(gradField.getText().strip());
-                runAsync(this, status, "Creating batch",
-                    () -> batchService.create(new BatchRequest(adm, grad, "ACTIVE")),
+                // Capture immutable request on EDT
+                BatchRequest req = EdtRequestCapture.capture(() -> new BatchRequest(
+                    Integer.parseInt(admField.getText().strip()),
+                    Integer.parseInt(gradField.getText().strip()),
+                    "ACTIVE"
+                ));
+                runMutationAsync(this, generation, gate, mutationButtons, status, "Creating batch",
+                    () -> batchService.create(req),
                     created -> { reload(); onDataChanged.run(); });
             } catch (NumberFormatException ex) {
                 JOptionPane.showMessageDialog(this, "Enter valid 4-digit years.", "Validation", JOptionPane.WARNING_MESSAGE);
@@ -145,8 +214,9 @@ final class AcademicStructurePanels {
                 JOptionPane.showMessageDialog(this, "Select a batch first.");
                 return;
             }
-            Batch selected = rows.get(row);
-            runAsync(this, status, "Deactivating batch", () -> batchService.deactivate(selected.batchId()),
+            long batchId = rows.get(row).batchId();
+            runMutationAsync(this, generation, gate, mutationButtons, status, "Deactivating batch",
+                () -> batchService.deactivate(batchId),
                 updated -> { reload(); onDataChanged.run(); });
         }
 
@@ -161,7 +231,9 @@ final class AcademicStructurePanels {
                     "Confirm Delete", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) {
                 return;
             }
-            runAsync(this, status, "Deleting batch", () -> { batchService.delete(selected.batchId()); return null; },
+            long batchId = selected.batchId();
+            runMutationAsync(this, generation, gate, mutationButtons, status, "Deleting batch",
+                () -> { batchService.delete(batchId); return null; },
                 ignored -> { reload(); onDataChanged.run(); });
         }
     }
@@ -173,37 +245,39 @@ final class AcademicStructurePanels {
         private final SectionService sectionService;
         private final DepartmentService departmentService;
         private final BatchService batchService;
-        private final boolean admin;
+        private final IntSupplier generation;
         private final Consumer<String> status;
         private final Runnable onDataChanged;
+        private final MutationGate gate = new MutationGate();
+        private final List<JButton> mutationButtons = new ArrayList<>();
         private final JComboBox<IdLabel> deptFilter = new JComboBox<>();
         private final JComboBox<IdLabel> batchFilter = new JComboBox<>();
         private final JTable table = new JTable();
         private final List<Section> rows = new ArrayList<>();
         private List<Department> deptList = List.of();
         private List<Batch> batchList = List.of();
+        private int loadVersion;
 
         SectionsPanel(
                 SectionService sectionService,
                 DepartmentService departmentService,
                 BatchService batchService,
                 boolean admin,
+                IntSupplier generation,
                 Consumer<String> status,
                 Runnable onDataChanged) {
             super(new BorderLayout(8, 8));
             this.sectionService = sectionService;
             this.departmentService = departmentService;
             this.batchService = batchService;
-            this.admin = admin;
+            this.generation = generation;
             this.status = status;
             this.onDataChanged = onDataChanged;
             setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
             JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
-            top.add(new JLabel("Dept:"));
-            top.add(deptFilter);
-            top.add(new JLabel("Batch:"));
-            top.add(batchFilter);
+            top.add(new JLabel("Dept:")); top.add(deptFilter);
+            top.add(new JLabel("Batch:")); top.add(batchFilter);
             JButton filterBtn = new JButton("Filter");
             filterBtn.addActionListener(e -> reloadSections());
             top.add(filterBtn);
@@ -216,6 +290,7 @@ final class AcademicStructurePanels {
                 deactivate.addActionListener(e -> deactivateSelected());
                 JButton delete = new JButton("Delete");
                 delete.addActionListener(e -> deleteSelected());
+                mutationButtons.addAll(List.of(add, edit, deactivate, delete));
                 top.add(add);
                 top.add(edit);
                 top.add(deactivate);
@@ -227,10 +302,14 @@ final class AcademicStructurePanels {
         }
 
         void reload() {
-            runAsync(this, status, "Loading sections", () -> {
+            // Capture filter selections on EDT before background work
+            Long dId = selectedId(deptFilter);
+            Long bId = selectedId(batchFilter);
+            int v = ++loadVersion;
+            runAsync(this, generation, () -> v == loadVersion, status, "Loading sections", () -> {
                 List<Department> ds = departmentService.listDepartments();
                 List<Batch> bs = batchService.findAll();
-                List<Section> ss = sectionService.search(selectedId(deptFilter), selectedId(batchFilter), null);
+                List<Section> ss = sectionService.search(dId, bId, null);
                 return new Object[]{ds, bs, ss};
             }, arr -> {
                 @SuppressWarnings("unchecked") List<Department> ds = (List<Department>) arr[0];
@@ -247,7 +326,9 @@ final class AcademicStructurePanels {
         private void reloadSections() {
             Long dId = selectedId(deptFilter);
             Long bId = selectedId(batchFilter);
-            runAsync(this, status, "Filtering sections", () -> sectionService.search(dId, bId, null), this::populateTable);
+            int v = ++loadVersion;
+            runAsync(this, generation, () -> v == loadVersion, status, "Filtering sections",
+                () -> sectionService.search(dId, bId, null), this::populateTable);
         }
 
         private void populateTable(List<Section> data) {
@@ -287,11 +368,15 @@ final class AcademicStructurePanels {
                 return;
             }
             try {
-                int cap = Integer.parseInt(capField.getText().strip());
-                IdLabel d = (IdLabel) deptBox.getSelectedItem();
-                IdLabel b = (IdLabel) batchBox.getSelectedItem();
-                runAsync(this, status, "Creating section",
-                    () -> sectionService.create(new SectionRequest(d.id(), b.id(), nameField.getText(), cap, "ACTIVE")),
+                // Capture immutable request on EDT
+                SectionRequest req = EdtRequestCapture.capture(() -> {
+                    IdLabel d = (IdLabel) deptBox.getSelectedItem();
+                    IdLabel b = (IdLabel) batchBox.getSelectedItem();
+                    int cap = Integer.parseInt(capField.getText().strip());
+                    return new SectionRequest(d.id(), b.id(), nameField.getText().strip(), cap, "ACTIVE");
+                });
+                runMutationAsync(this, generation, gate, mutationButtons, status, "Creating section",
+                    () -> sectionService.create(req),
                     created -> { reloadSections(); onDataChanged.run(); });
             } catch (NumberFormatException ex) {
                 JOptionPane.showMessageDialog(this, "Capacity must be a valid integer (1-60).");
@@ -309,8 +394,10 @@ final class AcademicStructurePanels {
             if (input == null) return;
             try {
                 int cap = Integer.parseInt(input.strip());
-                runAsync(this, status, "Updating section",
-                    () -> sectionService.update(s.sectionId(), new SectionRequest(s.departmentId(), s.batchId(), s.sectionName(), cap, s.status())),
+                SectionRequest req = new SectionRequest(s.departmentId(), s.batchId(), s.sectionName(), cap, s.status());
+                long sectionId = s.sectionId();
+                runMutationAsync(this, generation, gate, mutationButtons, status, "Updating section",
+                    () -> sectionService.update(sectionId, req),
                     updated -> { reloadSections(); onDataChanged.run(); });
             } catch (NumberFormatException ex) {
                 JOptionPane.showMessageDialog(this, "Enter a valid number between 1 and 60.");
@@ -323,8 +410,9 @@ final class AcademicStructurePanels {
                 JOptionPane.showMessageDialog(this, "Select a section first.");
                 return;
             }
-            Section s = rows.get(row);
-            runAsync(this, status, "Deactivating section", () -> sectionService.deactivate(s.sectionId()),
+            long sectionId = rows.get(row).sectionId();
+            runMutationAsync(this, generation, gate, mutationButtons, status, "Deactivating section",
+                () -> sectionService.deactivate(sectionId),
                 updated -> { reloadSections(); onDataChanged.run(); });
         }
 
@@ -339,7 +427,9 @@ final class AcademicStructurePanels {
                     "Confirm Delete", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) {
                 return;
             }
-            runAsync(this, status, "Deleting section", () -> { sectionService.delete(s.sectionId()); return null; },
+            long sectionId = s.sectionId();
+            runMutationAsync(this, generation, gate, mutationButtons, status, "Deleting section",
+                () -> { sectionService.delete(sectionId); return null; },
                 ignored -> { reloadSections(); onDataChanged.run(); });
         }
     }
@@ -350,8 +440,10 @@ final class AcademicStructurePanels {
     static final class SubjectsPanel extends JPanel {
         private final SubjectService subjectService;
         private final DepartmentService departmentService;
-        private final boolean admin;
+        private final IntSupplier generation;
         private final Consumer<String> status;
+        private final MutationGate gate = new MutationGate();
+        private final List<JButton> mutationButtons = new ArrayList<>();
         private final JTextField keywordField = new JTextField(14);
         private final JComboBox<IdLabel> deptFilter = new JComboBox<>();
         private final JComboBox<String> semFilter = new JComboBox<>(new String[]{"All Semesters", "1", "2", "3", "4", "5", "6", "7", "8"});
@@ -360,12 +452,14 @@ final class AcademicStructurePanels {
         private final List<Subject> subjectRows = new ArrayList<>();
         private final List<DepartmentSubject> mappingRows = new ArrayList<>();
         private List<Department> deptList = List.of();
+        private int loadVersion;
 
-        SubjectsPanel(SubjectService subjectService, DepartmentService departmentService, boolean admin, Consumer<String> status) {
+        SubjectsPanel(SubjectService subjectService, DepartmentService departmentService,
+                      boolean admin, IntSupplier generation, Consumer<String> status) {
             super(new BorderLayout(8, 8));
             this.subjectService = subjectService;
             this.departmentService = departmentService;
-            this.admin = admin;
+            this.generation = generation;
             this.status = status;
             setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
@@ -385,6 +479,7 @@ final class AcademicStructurePanels {
                 mapSubj.addActionListener(e -> mapSubject());
                 JButton removeMap = new JButton("Remove mapping");
                 removeMap.addActionListener(e -> removeMapping());
+                mutationButtons.addAll(List.of(addSubj, editSubj, mapSubj, removeMap));
                 top.add(addSubj);
                 top.add(editSubj);
                 top.add(mapSubj);
@@ -406,10 +501,12 @@ final class AcademicStructurePanels {
         }
 
         void reload() {
+            // Capture all filter inputs on EDT before background work
             String kw = keywordField.getText();
             Long dId = selectedId(deptFilter);
             Integer sem = semFilter.getSelectedIndex() == 0 ? null : Integer.parseInt((String) semFilter.getSelectedItem());
-            runAsync(this, status, "Loading subjects and curriculum", () -> {
+            int v = ++loadVersion;
+            runAsync(this, generation, () -> v == loadVersion, status, "Loading subjects and curriculum", () -> {
                 List<Department> ds = departmentService.listDepartments();
                 List<Subject> subs = subjectService.searchSubjects(kw, null);
                 List<DepartmentSubject> maps = subjectService.searchMappings(dId, sem, null);
@@ -451,9 +548,12 @@ final class AcademicStructurePanels {
                 return;
             }
             try {
-                int cr = Integer.parseInt(credits.getText().strip());
-                runAsync(this, status, "Creating subject",
-                    () -> subjectService.createSubject(new SubjectRequest(code.getText(), name.getText(), cr, "ACTIVE")),
+                // Capture immutable request on EDT before background work
+                SubjectRequest req = EdtRequestCapture.capture(() -> new SubjectRequest(
+                    code.getText().strip(), name.getText().strip(), Integer.parseInt(credits.getText().strip()), "ACTIVE"
+                ));
+                runMutationAsync(this, generation, gate, mutationButtons, status, "Creating subject",
+                    () -> subjectService.createSubject(req),
                     created -> reload());
             } catch (NumberFormatException ex) {
                 JOptionPane.showMessageDialog(this, "Credits must be a valid integer (1-10).");
@@ -482,9 +582,16 @@ final class AcademicStructurePanels {
                 return;
             }
             try {
-                int cr = Integer.parseInt(credits.getText().strip());
-                runAsync(this, status, "Updating subject",
-                    () -> subjectService.updateSubject(s.subjectId(), new SubjectRequest(code.getText(), name.getText(), cr, (String) st.getSelectedItem())),
+                // Capture immutable request on EDT before background work (no Swing reads in doInBackground)
+                SubjectRequest req = EdtRequestCapture.capture(() -> new SubjectRequest(
+                    code.getText().strip(),
+                    name.getText().strip(),
+                    Integer.parseInt(credits.getText().strip()),
+                    (String) st.getSelectedItem()
+                ));
+                long subjectId = s.subjectId();
+                runMutationAsync(this, generation, gate, mutationButtons, status, "Updating subject",
+                    () -> subjectService.updateSubject(subjectId, req),
                     updated -> reload());
             } catch (NumberFormatException ex) {
                 JOptionPane.showMessageDialog(this, "Credits must be a valid integer (1-10).");
@@ -507,11 +614,12 @@ final class AcademicStructurePanels {
                     JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) {
                 return;
             }
-            IdLabel d = (IdLabel) dBox.getSelectedItem();
-            IdLabel s = (IdLabel) sBox.getSelectedItem();
-            Integer sem = (Integer) semBox.getSelectedItem();
-            runAsync(this, status, "Mapping subject",
-                () -> subjectService.assignSubjectToDepartment(d.id(), s.id(), sem),
+            // Capture immutable IDs on EDT
+            long deptId = ((IdLabel) dBox.getSelectedItem()).id();
+            long subjId = ((IdLabel) sBox.getSelectedItem()).id();
+            int semNum = (Integer) semBox.getSelectedItem();
+            runMutationAsync(this, generation, gate, mutationButtons, status, "Mapping subject",
+                () -> subjectService.assignSubjectToDepartment(deptId, subjId, semNum),
                 mapped -> reload());
         }
 
@@ -526,7 +634,9 @@ final class AcademicStructurePanels {
                     "Confirm Remove", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) {
                 return;
             }
-            runAsync(this, status, "Removing mapping", () -> { subjectService.removeMapping(m.departmentSubjectId()); return null; },
+            long mappingId = m.departmentSubjectId();
+            runMutationAsync(this, generation, gate, mutationButtons, status, "Removing mapping",
+                () -> { subjectService.removeMapping(mappingId); return null; },
                 ignored -> reload());
         }
     }

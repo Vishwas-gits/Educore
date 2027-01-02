@@ -79,7 +79,8 @@ class StudentCrudWorkflowRegressionTest {
                 "  Kavya@Example.ORG  ",
                 "  +91-9876543210  ",
                 dob,
-                1L
+                1L,
+                10L
             )
         );
         assertEquals(1000L, created.studentId());
@@ -134,10 +135,10 @@ class StudentCrudWorkflowRegressionTest {
         authService.login("admin", "AdminPass#2026".toCharArray());
 
         Student first = studentService.createStudent(
-            new StudentCreateRequest("CSE1001", "Student One", "one@example.org", null, null, 1L)
+            new StudentCreateRequest("CSE1001", "Student One", "one@example.org", null, null, 1L, 10L)
         );
         Student second = studentService.createStudent(
-            new StudentCreateRequest("CSE1002", "Student Two", "two@example.org", null, null, 1L)
+            new StudentCreateRequest("CSE1002", "Student Two", "two@example.org", null, null, 1L, 10L)
         );
 
         // Editing second student with its own unchanged email succeeds
@@ -162,10 +163,10 @@ class StudentCrudWorkflowRegressionTest {
         authService.login("admin", "AdminPass#2026".toCharArray());
 
         Student enrolled = studentService.createStudent(
-            new StudentCreateRequest("CSE2001", "Enrolled Student", "enrolled@example.org", null, null, 1L)
+            new StudentCreateRequest("CSE2001", "Enrolled Student", "enrolled@example.org", null, null, 1L, 10L)
         );
         Student unlinked = studentService.createStudent(
-            new StudentCreateRequest("ECE2002", "Unlinked Student", "unlinked@example.org", null, null, 2L)
+            new StudentCreateRequest("ECE2002", "Unlinked Student", "unlinked@example.org", null, null, 2L, 20L)
         );
         studentDao.linkEnrollment(enrolled.studentId(), 3);
 
@@ -195,13 +196,13 @@ class StudentCrudWorkflowRegressionTest {
     void staffCanReadAndFilterByDepartmentAndSemesterCombinationsButCannotWrite() {
         authService.login("admin", "AdminPass#2026".toCharArray());
         Student cseSem3 = studentService.createStudent(
-            new StudentCreateRequest("CSE3001", "Nila Demo", "nila3@example.org", null, null, 1L)
+            new StudentCreateRequest("CSE3001", "Nila Demo", "nila3@example.org", null, null, 1L, 10L)
         );
         Student cseSem5 = studentService.createStudent(
-            new StudentCreateRequest("CSE3002", "Nila Senior", "nila5@example.org", null, null, 1L)
+            new StudentCreateRequest("CSE3002", "Nila Senior", "nila5@example.org", null, null, 1L, 10L)
         );
         Student eceSem3 = studentService.createStudent(
-            new StudentCreateRequest("ECE3003", "Nila ECE", "nilaece@example.org", null, null, 2L)
+            new StudentCreateRequest("ECE3003", "Nila ECE", "nilaece@example.org", null, null, 2L, 20L)
         );
         studentDao.linkEnrollment(cseSem3.studentId(), 3);
         studentDao.linkEnrollment(cseSem5.studentId(), 5);

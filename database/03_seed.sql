@@ -9,6 +9,9 @@ SET SERVEROUTPUT ON
 DECLARE
     v_existing_seed NUMBER;
     v_cse_dept_id   departments.department_id%TYPE;
+    v_adm_year      NUMBER(4);
+    v_batch_id      batches.batch_id%TYPE;
+    v_section_id    sections.section_id%TYPE;
     v_student_id    students.student_id%TYPE;
     v_sem_id        semesters.semester_id%TYPE;
     v_prev_sem_id   semesters.semester_id%TYPE;
@@ -85,6 +88,30 @@ BEGIN
         v_phone  := '9000000' || LPAD(i, 3, '0');
         v_dob    := DATE '2004-01-01' + MOD(i * 19, 1000);
 
+        -- Distribute current active semester cleanly across semesters 1..8 in 2026-2027
+        v_sem_num  := MOD(i - 2, 8) + 1;
+        v_term     := CASE WHEN MOD(v_sem_num, 2) = 1 THEN 'ODD' ELSE 'EVEN' END;
+        v_adm_year := 2026 - FLOOR((v_sem_num - 1) / 2);
+
+        BEGIN
+            SELECT batch_id INTO v_batch_id
+            FROM batches WHERE admission_year = v_adm_year AND graduation_year = v_adm_year + 4;
+        EXCEPTION WHEN NO_DATA_FOUND THEN
+            INSERT INTO batches (admission_year, graduation_year, status)
+            VALUES (v_adm_year, v_adm_year + 4, 'ACTIVE')
+            RETURNING batch_id INTO v_batch_id;
+        END;
+
+        BEGIN
+            SELECT section_id INTO v_section_id
+            FROM sections
+            WHERE department_id = v_cse_dept_id AND batch_id = v_batch_id AND section_name = 'A';
+        EXCEPTION WHEN NO_DATA_FOUND THEN
+            INSERT INTO sections (department_id, batch_id, section_name, capacity, status)
+            VALUES (v_cse_dept_id, v_batch_id, 'A', 60, 'ACTIVE')
+            RETURNING section_id INTO v_section_id;
+        END;
+
         INSERT INTO students (
             register_number,
             student_name,
@@ -92,6 +119,7 @@ BEGIN
             phone,
             date_of_birth,
             department_id,
+            section_id,
             status
         ) VALUES (
             v_reg_no,
@@ -100,13 +128,10 @@ BEGIN
             v_phone,
             v_dob,
             v_cse_dept_id,
+            v_section_id,
             'ACTIVE'
         )
         RETURNING student_id INTO v_student_id;
-
-        -- Distribute current active semester cleanly across semesters 1..8 in 2026-2027
-        v_sem_num := MOD(i - 2, 8) + 1;
-        v_term    := CASE WHEN MOD(v_sem_num, 2) = 1 THEN 'ODD' ELSE 'EVEN' END;
 
         SELECT semester_id INTO v_sem_id
         FROM semesters

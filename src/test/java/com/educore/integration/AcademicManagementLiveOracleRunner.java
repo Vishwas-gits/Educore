@@ -245,6 +245,87 @@ public final class AcademicManagementLiveOracleRunner {
             expectThrows(ConflictException.class, () -> promoSvc.graduateStudent(sGId), "Duplicate graduation rejected");
             expectThrows(ConflictException.class, () -> promoSvc.promoteStudent(sGId, sem2Id), "Graduated student promotion rejected");
 
+            // 8. Batch-semester consistency & mandatory section enforcement live checks
+            expectThrows(ValidationException.class, () ->
+                stuSvc.createStudent(new StudentCreateRequest("LVTNOSEC", "No Sec", "lvtnosec@test.edu", null, null, deptIdFinal)),
+                "Missing section_id rejected by StudentService");
+            Semester semPreAdm = semSvc.createSemester(new SemesterRequest(1, "2049-2050", "ODD"));
+            Student sPre = stuSvc.createStudent(new StudentCreateRequest("LVTPRE", "Pre Adm", "lvtpre@test.edu", null, null, deptIdFinal, sec1.sectionId(), batch.batchId()));
+            expectThrows(ValidationException.class, () ->
+                enrSvc.createActiveEnrollment(new EnrollmentCreateRequest(sPre.studentId(), semPreAdm.semesterId())),
+                "Initial enrollment before admission batch year rejected");
+
+            // 9. Explicit Concurrency Test 2: Duplicate concurrent promotion requests for same student (sC in Sem 1 -> Sem 2)
+            long sCId = sC.studentId();
+            ExecutorService dupPool = Executors.newFixedThreadPool(2);
+            CountDownLatch dupReady = new CountDownLatch(2);
+            CountDownLatch dupGo = new CountDownLatch(1);
+            AtomicInteger dupWins = new AtomicInteger();
+            AtomicInteger dupFails = new AtomicInteger();
+            Runnable dupPromoteTask = () -> {
+                try { dupReady.countDown(); dupGo.await(); promoSvc.promoteStudent(sCId, sem2Id); dupWins.incrementAndGet(); }
+                catch (RuntimeException ex) { dupFails.incrementAndGet(); }
+                catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+            };
+            Future<?> df1 = dupPool.submit(dupPromoteTask);
+            Future<?> df2 = dupPool.submit(dupPromoteTask);
+            dupReady.await(); dupGo.countDown();
+            df1.get(); df2.get(); dupPool.shutdown();
+            check(dupWins.get() == 1 && dupFails.get() == 1,
+                "Concurrent duplicate promotion: exactly 1 win and 1 fail (wins=" + dupWins.get() + ", fails=" + dupFails.get() + ")");
+
+            // 10. Explicit Concurrency Test 3: Concurrent arrear creation and promotion on same student (serialized via students FOR UPDATE)
+            Student sRace = stuSvc.createStudent(new StudentCreateRequest("LVTRACE", "Race Stu", "lvtrace@test.edu", null, null, deptIdFinal, sec1.sectionId(), batch.batchId()));
+            Enrollment eRace = enrSvc.createActiveEnrollment(new EnrollmentCreateRequest(sRace.studentId(), sem1.semesterId()));
+            long sRaceId = sRace.studentId();
+            long eRaceId = eRace.enrollmentId();
+            long ds1Id = ds1.departmentSubjectId();
+            ExecutorService racePool = Executors.newFixedThreadPool(2);
+            CountDownLatch raceReady = new CountDownLatch(2);
+            CountDownLatch raceGo = new CountDownLatch(1);
+            AtomicInteger racePromoOk = new AtomicInteger();
+            AtomicInteger racePromoBlocked = new AtomicInteger();
+            Future<?> rf1 = racePool.submit(() -> {
+                try { raceReady.countDown(); raceGo.await(); arrSvc.addArrear(new ArrearCreateRequest(eRaceId, ds1Id, LocalDate.now(), "Race arrear")); }
+                catch (Exception ignored) {}
+            });
+            Future<?> rf2 = racePool.submit(() -> {
+                try { raceReady.countDown(); raceGo.await(); promoSvc.promoteStudent(sRaceId, sem2Id); racePromoOk.incrementAndGet(); }
+                catch (ConflictException ex) { racePromoBlocked.incrementAndGet(); }
+                catch (Exception ignored) {}
+            });
+            raceReady.await(); raceGo.countDown();
+            rf1.get(); rf2.get(); racePool.shutdown();
+            int raceActiveSem = enrSvc.findActiveEnrollmentByStudentId(sRaceId).orElseThrow().semesterNumber();
+            check((racePromoOk.get() == 1 && raceActiveSem == 2) || (racePromoBlocked.get() == 1 && raceActiveSem == 1),
+                "Concurrent arrear+promotion serialized cleanly (activeSem=" + raceActiveSem + ")");
+
+            // 11. Explicit Concurrency Test 4: Concurrent arrear clearance and graduation on Sem 8 student
+            Student sGradRace = stuSvc.createStudent(new StudentCreateRequest("LVTGRC", "Grad Race", "lvtgrc@test.edu", null, null, deptIdFinal, sec1.sectionId(), batch.batchId()));
+            Enrollment eGradRace = enrSvc.createActiveEnrollment(new EnrollmentCreateRequest(sGradRace.studentId(), sem8.semesterId()));
+            StudentArrear arrGradRace = arrSvc.addArrear(new ArrearCreateRequest(eGradRace.enrollmentId(), ds8.departmentSubjectId(), LocalDate.now(), "Pending grad"));
+            long sGradRaceId = sGradRace.studentId();
+            long arrGradRaceId = arrGradRace.arrearId();
+            ExecutorService gradPool = Executors.newFixedThreadPool(2);
+            CountDownLatch gradReady = new CountDownLatch(2);
+            CountDownLatch gradGo = new CountDownLatch(1);
+            AtomicInteger gradOk = new AtomicInteger();
+            AtomicInteger gradBlocked = new AtomicInteger();
+            Future<?> gf1 = gradPool.submit(() -> {
+                try { gradReady.countDown(); gradGo.await(); arrSvc.clearArrear(new ArrearClearRequest(arrGradRaceId, LocalDate.now(), "Cleared in race")); }
+                catch (Exception ignored) {}
+            });
+            Future<?> gf2 = gradPool.submit(() -> {
+                try { gradReady.countDown(); gradGo.await(); promoSvc.graduateStudent(sGradRaceId); gradOk.incrementAndGet(); }
+                catch (ConflictException ex) { gradBlocked.incrementAndGet(); }
+                catch (Exception ignored) {}
+            });
+            gradReady.await(); gradGo.countDown();
+            gf1.get(); gf2.get(); gradPool.shutdown();
+            String finalGradStatus = stuSvc.findById(sGradRaceId).orElseThrow().status();
+            check((gradOk.get() == 1 && "GRADUATED".equals(finalGradStatus)) || (gradBlocked.get() == 1 && "ACTIVE".equals(finalGradStatus)),
+                "Concurrent clearance+graduation serialized cleanly (status=" + finalGradStatus + ")");
+
             System.out.println("\n[ALL PASS] AcademicManagementLiveOracleRunner completed " + passed + " live Oracle checks.");
         } finally {
             // Cleanup all synthetic LVT* records in strict FK dependency order
@@ -283,7 +364,7 @@ public final class AcademicManagementLiveOracleRunner {
                 try (PreparedStatement ps = db.prepareStatement("DELETE FROM batches WHERE admission_year = 2050")) {
                     ps.executeUpdate();
                 }
-                try (PreparedStatement ps = db.prepareStatement("DELETE FROM semesters WHERE academic_year IN ('2050-2051','2053-2054')")) {
+                try (PreparedStatement ps = db.prepareStatement("DELETE FROM semesters WHERE academic_year IN ('2049-2050','2050-2051','2053-2054')")) {
                     ps.executeUpdate();
                 }
                 try (PreparedStatement ps = db.prepareStatement("DELETE FROM departments WHERE department_code LIKE 'LVT%'")) {

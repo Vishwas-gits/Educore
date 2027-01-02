@@ -9,6 +9,8 @@ SET SERVEROUTPUT ON SIZE UNLIMITED
 
 DECLARE
     v_dept   NUMBER;
+    v_b      NUMBER;
+    v_sec    NUMBER;
     v_u      NUMBER;
     v_sem1   NUMBER;
     v_sem2   NUMBER;
@@ -25,11 +27,13 @@ BEGIN
     SAVEPOINT sp_t10;
 
     INSERT INTO departments (department_code, department_name) VALUES ('T10D', 'Test Dept 10') RETURNING department_id INTO v_dept;
+    INSERT INTO batches (admission_year, graduation_year) VALUES (2043, 2047) RETURNING batch_id INTO v_b;
+    INSERT INTO sections (department_id, batch_id, section_name, capacity) VALUES (v_dept, v_b, 'A', 60) RETURNING section_id INTO v_sec;
     INSERT INTO users (username, password_hash, user_role) VALUES ('t10_admin', 'hash', 'ADMIN') RETURNING user_id INTO v_u;
     INSERT INTO semesters (semester_number, academic_year, term) VALUES (1, '2043-2044', 'ODD') RETURNING semester_id INTO v_sem1;
     INSERT INTO semesters (semester_number, academic_year, term) VALUES (2, '2043-2044', 'EVEN') RETURNING semester_id INTO v_sem2;
-    INSERT INTO students (register_number, student_name, email, department_id) VALUES ('T10S1', 'Eligible Stu', 't10s1@test.edu', v_dept) RETURNING student_id INTO v_stu1;
-    INSERT INTO students (register_number, student_name, email, department_id) VALUES ('T10S2', 'Blocked Stu', 't10s2@test.edu', v_dept) RETURNING student_id INTO v_stu2;
+    INSERT INTO students (register_number, student_name, email, department_id, section_id) VALUES ('T10S1', 'Eligible Stu', 't10s1@test.edu', v_dept, v_sec) RETURNING student_id INTO v_stu1;
+    INSERT INTO students (register_number, student_name, email, department_id, section_id) VALUES ('T10S2', 'Blocked Stu', 't10s2@test.edu', v_dept, v_sec) RETURNING student_id INTO v_stu2;
     INSERT INTO enrollments (student_id, semester_id, status) VALUES (v_stu1, v_sem1, 'ACTIVE') RETURNING enrollment_id INTO v_enr1;
     INSERT INTO enrollments (student_id, semester_id, status) VALUES (v_stu2, v_sem1, 'ACTIVE') RETURNING enrollment_id INTO v_enr2;
     INSERT INTO subjects (subject_code, subject_name, credits) VALUES ('T10SUB', 'Test Subj 10', 4) RETURNING subject_id INTO v_subj;

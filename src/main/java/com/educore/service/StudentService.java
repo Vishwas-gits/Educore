@@ -147,8 +147,12 @@ public final class StudentService {
             throw new ValidationException("Student creation request is required.");
         }
         Long sectionId = request.sectionId();
-        if (sectionId != null && sectionId <= 0) {
-            throw new ValidationException("Section ID must be a positive number.");
+        if (sectionId == null || sectionId <= 0) {
+            throw new ValidationException("A valid section assignment is required for new student registration.");
+        }
+        Long batchId = request.batchId();
+        if (batchId != null && batchId <= 0) {
+            throw new ValidationException("Batch ID must be a positive number.");
         }
         return new StudentCreateRequest(
             normalizeRegisterNumber(request.registerNumber()),
@@ -157,7 +161,8 @@ public final class StudentService {
             validateOptionalPhone(request.phone()),
             validateOptionalDateOfBirth(request.dateOfBirth()),
             validateRequiredDepartmentId(request.departmentId()),
-            sectionId
+            sectionId,
+            batchId
         );
     }
 
@@ -286,6 +291,24 @@ public final class StudentService {
             return studentDao.deactivateById(validStudentId);
         } catch (SQLException ex) {
             throw translateWriteSqlException(ex, "Student status conflict occurred.");
+        }
+    }
+
+    public Student assignSectionToLegacyStudent(Long studentId, Long sectionId) {
+        User currentUser = userSession.requireAuthenticatedUser();
+        if (currentUser.role() != UserRole.ADMIN) {
+            throw new UnauthorizedAccessException(
+                "Administrator privileges are required to assign sections to students."
+            );
+        }
+        Long validStudentId = validateRequiredStudentId(studentId);
+        if (sectionId == null || sectionId <= 0) {
+            throw new ValidationException("A valid section is required.");
+        }
+        try {
+            return studentDao.assignSectionOnce(validStudentId, sectionId, currentUser.userId());
+        } catch (SQLException ex) {
+            throw translateWriteSqlException(ex, "Section assignment conflict occurred.");
         }
     }
 
@@ -432,6 +455,7 @@ public final class StudentService {
             case 20021 -> new ConflictException("Assigned student section is permanent and cannot be changed.", ex);
             case 20022 -> new ConflictException("Cannot assign student to an inactive section.", ex);
             case 20023 -> new ConflictException("Selected section has reached maximum seat capacity.", ex);
+            case 20026 -> new ValidationException("A valid section assignment is required for new student registration.", ex);
             default -> translateSqlException(ex);
         };
     }

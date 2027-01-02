@@ -115,12 +115,12 @@ public final class EduCoreManagementPanel extends JPanel {
         this.admin = UiPermissions.canManage(session);
 
         Runnable refreshAll = () -> { loadReferences(); loadReports(); searchStudents(); };
-        this.batchesPanel = new AcademicStructurePanels.BatchesPanel(batches, admin, this::setStatus, refreshAll);
-        this.sectionsPanel = new AcademicStructurePanels.SectionsPanel(sections, departments, batches, admin, this::setStatus, refreshAll);
-        this.subjectsPanel = new AcademicStructurePanels.SubjectsPanel(subjects, departments, admin, this::setStatus);
-        this.arrearsPanel = new ArrearManagementPanel(arrears, students, enrollments, departments, batches, sections, subjects, admin, this::setStatus, refreshAll);
-        this.promotionPanel = new SelectivePromotionPanel(promotions, departments, batches, sections, admin, this::setStatus, refreshAll);
-        this.reportsPanel = new AcademicReportsPanel(reports, arrears, promotions, students, this::setStatus);
+        this.batchesPanel = new AcademicStructurePanels.BatchesPanel(batches, admin, generation::get, this::setStatus, refreshAll);
+        this.sectionsPanel = new AcademicStructurePanels.SectionsPanel(sections, departments, batches, admin, generation::get, this::setStatus, refreshAll);
+        this.subjectsPanel = new AcademicStructurePanels.SubjectsPanel(subjects, departments, admin, generation::get, this::setStatus);
+        this.arrearsPanel = new ArrearManagementPanel(arrears, students, enrollments, departments, batches, sections, subjects, admin, generation::get, this::setStatus, refreshAll);
+        this.promotionPanel = new SelectivePromotionPanel(promotions, departments, batches, sections, admin, generation::get, this::setStatus, refreshAll);
+        this.reportsPanel = new AcademicReportsPanel(reports, arrears, promotions, students, enrollments, generation::get, this::setStatus);
 
         setLayout(new BorderLayout(10, 0));
         setBorder(BorderFactory.createEmptyBorder(0, 14, 8, 14));
@@ -157,6 +157,7 @@ public final class EduCoreManagementPanel extends JPanel {
         };
         for (String name : screens) {
             JButton btn = new JButton(name);
+            btn.putClientProperty("sidebarNav", Boolean.TRUE);
             btn.setHorizontalAlignment(javax.swing.SwingConstants.LEFT);
             btn.addActionListener(e -> {
                 screenCards.show(screenHost, name);
@@ -186,7 +187,9 @@ public final class EduCoreManagementPanel extends JPanel {
         JLabel title = new JLabel("EduCore  /  Administration");
         title.putClientProperty("style", "title");
         panel.add(title, BorderLayout.WEST);
-        panel.add(new JLabel(admin ? "Administrator" : "Viewer"), BorderLayout.EAST);
+        JLabel roleLabel = new JLabel(admin ? "Administrator" : "Viewer");
+        roleLabel.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
+        panel.add(roleLabel, BorderLayout.EAST);
         return panel;
     }
 
@@ -222,11 +225,14 @@ public final class EduCoreManagementPanel extends JPanel {
             deactivate.addActionListener(event -> deactivateStudent());
             JButton delete = new JButton("Delete");
             delete.addActionListener(event -> deleteStudent());
-            registerMutationControls(add, edit, deactivate, delete);
+            JButton assignSec = new JButton("Assign section (legacy)");
+            assignSec.addActionListener(event -> assignLegacySection());
+            registerMutationControls(add, edit, deactivate, delete, assignSec);
             controls.add(add);
             controls.add(edit);
             controls.add(deactivate);
             controls.add(delete);
+            controls.add(assignSec);
         }
         JPanel toolbar = new JPanel(new BorderLayout(8, 6));
         toolbar.add(filters, BorderLayout.NORTH);
@@ -405,7 +411,7 @@ public final class EduCoreManagementPanel extends JPanel {
     }
 
     private void addStudent() {
-        StudentForm form = StudentForm.create(departmentRows, sectionRows);
+        StudentForm form = StudentForm.create(departmentRows, batchRows, sectionRows);
         if (!form.showDialog(this, "Add student")) return;
         StudentCreateRequest request;
         try {
@@ -417,6 +423,40 @@ public final class EduCoreManagementPanel extends JPanel {
         runMutation("Adding student", () -> students.createStudent(request), ignored -> {
             loadReferences();
             studentChanged("Student added.");
+        });
+    }
+
+    private void assignLegacySection() {
+        Student selected = selectedStudent();
+        if (selected == null) return;
+        if (selected.sectionId() != null) {
+            showInfo(selected.studentName() + " already has permanent section " + selected.sectionLabel() + ".");
+            return;
+        }
+        List<Section> compatible = sectionRows.stream()
+            .filter(s -> selected.departmentId().equals(s.departmentId()) && s.isActive() && !s.isFull())
+            .toList();
+        if (compatible.isEmpty()) {
+            showInfo("No active section with available seats exists for department " + selected.departmentCode() + ".");
+            return;
+        }
+        JComboBox<AcademicStructurePanels.IdLabel> secBox = new JComboBox<>(
+            compatible.stream()
+                .map(s -> new AcademicStructurePanels.IdLabel(s.sectionId(), s.displayLabel() + " — " + s.capacitySummary()))
+                .toArray(AcademicStructurePanels.IdLabel[]::new)
+        );
+        JPanel p = new JPanel(new GridLayout(0, 1, 6, 6));
+        p.add(new JLabel("One-time permanent section allocation for " + selected.registerNumber() + " (" + selected.studentName() + "):"));
+        p.add(secBox);
+        if (JOptionPane.showConfirmDialog(this, p, "Assign Legacy Student Section",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) {
+            return;
+        }
+        Long chosenSecId = AcademicStructurePanels.selectedId(secBox);
+        long studentId = selected.studentId();
+        runMutation("Assigning section", () -> students.assignSectionToLegacyStudent(studentId, chosenSecId), ignored -> {
+            loadReferences();
+            studentChanged("Permanent section assigned.");
         });
     }
 
@@ -541,7 +581,13 @@ public final class EduCoreManagementPanel extends JPanel {
     private void enrollStudent() {
         Student student = selectedStudent();
         if (student == null) return;
-        Semester semester = chooseSemester("Select semester", semesterRows);
+        List<Semester> compatible = AcademicTermPolicy.filterEligibleInitialEnrollments(student, semesterRows);
+        if (compatible.isEmpty()) {
+            showInfo("No compatible initial enrollment semester is configured for " + student.registerNumber()
+                + " (batch " + student.batchLabel() + "). Add a matching semester first.");
+            return;
+        }
+        Semester semester = chooseSemester("Select compatible semester", compatible);
         if (semester == null) return;
         runMutation("Enrolling student", () ->
             enrollments.createActiveEnrollment(new EnrollmentCreateRequest(student.studentId(), semester.semesterId())),
@@ -886,11 +932,12 @@ public final class EduCoreManagementPanel extends JPanel {
         private final JTextField phone = new JTextField();
         private final JTextField dateOfBirth = new JTextField();
         private final JComboBox<DepartmentOption> department = new JComboBox<>();
+        private final JComboBox<AcademicStructurePanels.IdLabel> batchBox = new JComboBox<>();
         private final JComboBox<AcademicStructurePanels.IdLabel> sectionBox = new JComboBox<>();
         private final List<Section> allSections;
         private final boolean editing;
 
-        private StudentForm(Student student, List<Department> departments, List<Section> sections, boolean editing) {
+        private StudentForm(Student student, List<Department> departments, List<Batch> batches, List<Section> sections, boolean editing) {
             this.editing = editing;
             this.allSections = sections == null ? List.of() : sections;
             if (student != null) {
@@ -902,6 +949,10 @@ public final class EduCoreManagementPanel extends JPanel {
             }
             register.setEnabled(!editing);
             departments.forEach(d -> department.addItem(new DepartmentOption(d)));
+            if (batches != null) {
+                batches.stream().filter(Batch::isActive)
+                    .forEach(b -> batchBox.addItem(new AcademicStructurePanels.IdLabel(b.batchId(), b.label())));
+            }
             if (student != null) {
                 for (int i = 0; i < department.getItemCount(); i++) {
                     if (department.getItemAt(i).id.equals(student.departmentId())) {
@@ -914,29 +965,33 @@ public final class EduCoreManagementPanel extends JPanel {
                 }
             }
             department.addActionListener(e -> syncCompatibleSections());
+            batchBox.addActionListener(e -> syncCompatibleSections());
             syncCompatibleSections();
         }
 
         private void syncCompatibleSections() {
             sectionBox.removeAllItems();
-            sectionBox.addItem(new AcademicStructurePanels.IdLabel(null, "Unassigned (optional)"));
             DepartmentOption dept = (DepartmentOption) department.getSelectedItem();
-            if (dept == null || dept.id == null) return;
+            Long bId = AcademicStructurePanels.selectedId(batchBox);
+            if (dept == null || dept.id == null || bId == null) return;
             for (Section s : allSections) {
-                if (dept.id.equals(s.departmentId()) && s.isActive() && !s.isFull()) {
+                if (dept.id.equals(s.departmentId()) && bId.equals(s.batchId()) && s.isActive() && !s.isFull()) {
                     sectionBox.addItem(new AcademicStructurePanels.IdLabel(
-                        s.sectionId(), s.displayLabel() + " — " + s.capacitySummary()
+                        s.sectionId(), s.sectionName() + " — " + s.capacitySummary()
                     ));
                 }
             }
+            if (sectionBox.getItemCount() == 0) {
+                sectionBox.addItem(new AcademicStructurePanels.IdLabel(null, "No available active section"));
+            }
         }
 
-        static StudentForm create(List<Department> departments, List<Section> sections) {
-            return new StudentForm(null, departments, sections, false);
+        static StudentForm create(List<Department> departments, List<Batch> batches, List<Section> sections) {
+            return new StudentForm(null, departments, batches, sections, false);
         }
 
         static StudentForm edit(Student student, List<Department> departments) {
-            return new StudentForm(student, departments, List.of(), true);
+            return new StudentForm(student, departments, List.of(), List.of(), true);
         }
 
         boolean showDialog(Component parent, String title) {
@@ -958,16 +1013,24 @@ public final class EduCoreManagementPanel extends JPanel {
             addRow(panel, c, 4, "Date of birth (YYYY-MM-DD)", dateOfBirth);
             addRow(panel, c, 5, "Department", department);
             if (!editing) {
-                addRow(panel, c, 6, "Section & Batch (permanent)", sectionBox);
+                addRow(panel, c, 6, "Admission Batch (required)", batchBox);
+                addRow(panel, c, 7, "Section (required, permanent)", sectionBox);
             }
             return panel;
         }
 
         StudentCreateRequest createRequest() {
             DepartmentOption option = (DepartmentOption) department.getSelectedItem();
+            Long bId = AcademicStructurePanels.selectedId(batchBox);
             Long secId = AcademicStructurePanels.selectedId(sectionBox);
+            if (bId == null) {
+                throw new com.educore.exception.ValidationException("An active admission batch must be selected.");
+            }
+            if (secId == null) {
+                throw new com.educore.exception.ValidationException("A compatible active section with available seats is required.");
+            }
             return new StudentCreateRequest(register.getText().strip(), name.getText().strip(),
-                emptyToNull(email.getText()), emptyToNull(phone.getText()), parseDate(), option.id, secId);
+                emptyToNull(email.getText()), emptyToNull(phone.getText()), parseDate(), option.id, secId, bId);
         }
 
         StudentUpdateRequest updateRequest() {

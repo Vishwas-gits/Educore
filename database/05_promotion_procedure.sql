@@ -43,6 +43,8 @@ CREATE OR REPLACE PROCEDURE promote_student_semester (
     v_expected_term      semesters.term%TYPE;
     v_expected_acad_year semesters.academic_year%TYPE;
     v_curr_start_year    NUMBER;
+    v_admission_year     batches.admission_year%TYPE;
+    v_target_start_year  NUMBER;
     v_pending_arrears    NUMBER;
     v_dup_count          NUMBER;
     v_user_count         NUMBER;
@@ -165,6 +167,30 @@ BEGIN
             ' (' || v_curr_acad_year || ') requires academic year ' || v_expected_acad_year ||
             ' (requested ' || v_target_acad_year || ').'
         );
+    END IF;
+
+    -- Validate target academic year never precedes student admission batch year (when section assigned)
+    BEGIN
+        SELECT b.admission_year
+        INTO v_admission_year
+        FROM students s
+        JOIN sections sec ON sec.section_id = s.section_id
+        JOIN batches b ON b.batch_id = sec.batch_id
+        WHERE s.student_id = p_student_id;
+    EXCEPTION
+        WHEN NO_DATA_FOUND THEN
+            v_admission_year := NULL;
+    END;
+
+    IF v_admission_year IS NOT NULL THEN
+        v_target_start_year := TO_NUMBER(SUBSTR(v_target_acad_year, 1, 4));
+        IF v_target_start_year < v_admission_year THEN
+            RAISE_APPLICATION_ERROR(
+                -20041,
+                'Target academic year (' || v_target_acad_year ||
+                ') cannot precede student admission batch year (' || v_admission_year || ').'
+            );
+        END IF;
     END IF;
 
     -- 8. Reject duplicate enrollment for (student_id, target_semester_id)

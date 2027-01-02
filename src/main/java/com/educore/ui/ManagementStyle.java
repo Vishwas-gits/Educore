@@ -133,9 +133,10 @@ final class ManagementStyle {
     }
 
     private void styleButton(JButton button) {
-        String title = button.getText();
-        boolean primary = title.startsWith("Add") || title.equals("Search") || title.startsWith("Enroll");
-        boolean destructive = title.startsWith("Delete") || title.equals("Deactivate");
+        String title = button.getText() == null ? "" : button.getText();
+        boolean isSidebarNav = Boolean.TRUE.equals(button.getClientProperty("sidebarNav"));
+        boolean primary = !isSidebarNav && (title.startsWith("Add") || title.equals("Search") || title.startsWith("Enroll"));
+        boolean destructive = !isSidebarNav && (title.startsWith("Delete") || title.equals("Deactivate"));
         button.setFont(font(13, true));
         button.setForeground(primary ? Color.WHITE : destructive ? danger : accent);
         button.setUI(new BasicButtonUI() {
@@ -182,10 +183,10 @@ final class ManagementStyle {
                 setToolTipText(v == null ? null : text);
                 setBorder(BorderFactory.createEmptyBorder(0, 9, 0, 4));
                 setForeground(switch (text) {
-                    case "ACTIVE" -> green;
-                    case "INACTIVE", "WITHDRAWN" -> danger;
-                    case "ODD", "EVEN" -> accent;
-                    default -> ink;
+                    case "ACTIVE", "CLEARED", "ELIGIBLE" -> green;
+                    case "INACTIVE", "WITHDRAWN", "PENDING" -> danger;
+                    case "ODD", "EVEN", "GRADUATED" -> accent;
+                    default -> text.startsWith("BLOCKED") ? danger : ink;
                 });
                 setBackground(selected ? soft : surface);
                 return this;

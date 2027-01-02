@@ -158,6 +158,12 @@ public final class PromotionService {
             case 20013 -> new ConflictException(
                 "Only students with an active Semester 8 enrollment can be graduated.", ex
             );
+            case 20041 -> new ValidationException(
+                "Target academic year cannot precede the student's admission batch year.", ex
+            );
+            case 20042 -> new ValidationException(
+                "Enrollment academic year does not match the student's admission batch schedule.", ex
+            );
             case 1 -> new ConflictException("Promotion conflicts with an existing enrollment record.", ex);
             case 2291 -> new ResourceNotFoundException(
                 "Referenced student, semester, or user record was not found.", ex

@@ -224,7 +224,7 @@ class StudentDaoTest {
 
         Student created = dao.create(
             spy::asConnection,
-            new StudentCreateRequest("CSE101", "Arun Kumar", "arun@example.org", "+91-9876543210", dob, 1L)
+            new StudentCreateRequest("CSE101", "Arun Kumar", "arun@example.org", "+91-9876543210", dob, 1L, 10L)
         );
 
         assertEquals(101L, created.studentId());
@@ -238,7 +238,8 @@ class StudentDaoTest {
         assertEquals(1, spy.connectionsOpened);
         assertEquals(
             List.of(
-                "setAutoCommit(false)", "EXISTS_DEPT", "EXISTS_REG", "EXISTS_EMAIL",
+                "setAutoCommit(false)", "EXISTS_DEPT", "LOCK_SECTION", "COUNT_OCCUPIED",
+                "EXISTS_REG", "EXISTS_EMAIL",
                 "INSERT", "FIND_BY_ID", "commit", "setAutoCommit(true)", "close"
             ),
             spy.events
@@ -263,7 +264,7 @@ class StudentDaoTest {
 
         Student created = dao.create(
             spy::asConnection,
-            new StudentCreateRequest("CSE102", "No Optional Fields", "noopt@example.org", null, null, 1L)
+            new StudentCreateRequest("CSE102", "No Optional Fields", "noopt@example.org", null, null, 1L, 10L)
         );
 
         assertEquals(102L, created.studentId());
@@ -279,7 +280,7 @@ class StudentDaoTest {
     void createRollsBackCleanlyOnMissingDepartmentOrDuplicateRegisterOrDuplicateEmail() {
         StudentDao dao = new StudentDao();
         StudentCreateRequest request = new StudentCreateRequest(
-            "CSE103", "Duplicate Test", "dup@example.org", null, null, 99L
+            "CSE103", "Duplicate Test", "dup@example.org", null, null, 99L, 10L
         );
 
         StudentTxSpy missingDept = new StudentTxSpy();
@@ -292,18 +293,20 @@ class StudentDaoTest {
 
         StudentTxSpy dupReg = new StudentTxSpy();
         dupReg.departmentExists = true;
+        dupReg.sectionDeptId = 99L;
         dupReg.registerExists = true;
         assertThrows(ConflictException.class, () -> dao.create(dupReg::asConnection, request));
-        assertEquals(List.of("setAutoCommit(false)", "EXISTS_DEPT", "EXISTS_REG", "rollback", "setAutoCommit(true)", "close"), dupReg.events);
+        assertEquals(List.of("setAutoCommit(false)", "EXISTS_DEPT", "LOCK_SECTION", "COUNT_OCCUPIED", "EXISTS_REG", "rollback", "setAutoCommit(true)", "close"), dupReg.events);
         assertEquals(0, dupReg.commits);
         assertEquals(1, dupReg.rollbacks);
 
         StudentTxSpy dupEmail = new StudentTxSpy();
         dupEmail.departmentExists = true;
+        dupEmail.sectionDeptId = 99L;
         dupEmail.emailExists = true;
         assertThrows(ConflictException.class, () -> dao.create(dupEmail::asConnection, request));
         assertEquals(
-            List.of("setAutoCommit(false)", "EXISTS_DEPT", "EXISTS_REG", "EXISTS_EMAIL", "rollback", "setAutoCommit(true)", "close"),
+            List.of("setAutoCommit(false)", "EXISTS_DEPT", "LOCK_SECTION", "COUNT_OCCUPIED", "EXISTS_REG", "EXISTS_EMAIL", "rollback", "setAutoCommit(true)", "close"),
             dupEmail.events
         );
         assertEquals(0, dupEmail.commits);
@@ -314,7 +317,7 @@ class StudentDaoTest {
     void createRollsBackWhenGeneratedKeyIsMissingOrInvalidOrAffectedRowCountIsUnexpected() {
         StudentDao dao = new StudentDao();
         StudentCreateRequest request = new StudentCreateRequest(
-            "CSE104", "Key Failure", "key@example.org", null, null, 1L
+            "CSE104", "Key Failure", "key@example.org", null, null, 1L, 10L
         );
 
         StudentTxSpy missingKey = new StudentTxSpy();
@@ -349,7 +352,7 @@ class StudentDaoTest {
     void createRollsBackWhenPostInsertLookupFailsOrReturnsMismatchedId() {
         StudentDao dao = new StudentDao();
         StudentCreateRequest request = new StudentCreateRequest(
-            "CSE105", "Lookup Failure", "lookup@example.org", null, null, 1L
+            "CSE105", "Lookup Failure", "lookup@example.org", null, null, 1L, 10L
         );
 
         StudentTxSpy emptyLookup = new StudentTxSpy();
@@ -379,7 +382,7 @@ class StudentDaoTest {
     void createDoesNotRestoreAutoCommitAndAbortsConnectionOnFailedRollbackOrCommitAndCleanupFailures() {
         StudentDao dao = new StudentDao();
         StudentCreateRequest request = new StudentCreateRequest(
-            "CSE106", "Rollback Fail", "rb@example.org", null, null, 1L
+            "CSE106", "Rollback Fail", "rb@example.org", null, null, 1L, 10L
         );
 
         // 1. Insert fails + rollback fails -> no setAutoCommit(true), abort called, rollback error suppressed
@@ -995,7 +998,7 @@ class StudentDaoTest {
         );
         Student created = dao.create(
             createSpy::asConnection,
-            new StudentCreateRequest("CSE1000", "Audit Create", "auditc@example.org", null, null, 1L)
+            new StudentCreateRequest("CSE1000", "Audit Create", "auditc@example.org", null, null, 1L, 10L)
         );
         assertEquals(1000L, created.studentId());
         assertEquals(1, createSpy.commits);
@@ -1142,6 +1145,10 @@ class StudentDaoTest {
         boolean hasEnrollment;
         String simulatedEnrollmentStatus;
         boolean departmentExists;
+        long sectionDeptId = 1L;
+        int sectionCapacity = 60;
+        int sectionOccupied = 0;
+        String sectionStatus = "ACTIVE";
         boolean registerExists;
         boolean emailExists;
         boolean otherStudentEmailExists;
@@ -1264,6 +1271,14 @@ class StudentDaoTest {
                         yield null;
                     }
                     case "executeQuery" -> {
+                        if (sql.contains("FROM sections") && sql.contains("FOR UPDATE")) {
+                            events.add("LOCK_SECTION");
+                            yield singleSectionRow(10L, sectionDeptId, 1L, "A", sectionCapacity, sectionStatus);
+                        }
+                        if (sql.contains("SELECT COUNT(*) FROM students WHERE section_id")) {
+                            events.add("COUNT_OCCUPIED");
+                            yield singleIntRow(sectionOccupied);
+                        }
                         if (sql.contains("SELECT status") && sql.contains("FOR UPDATE")) {
                             events.add("LOCK_STATUS_FOR_UPDATE");
                             yield singleStatusRow(lockedStudentStatus);
@@ -1408,6 +1423,41 @@ class StudentDaoTest {
                         yield key == null ? 0L : key;
                     }
                     case "wasNull" -> lastNull[0];
+                    case "close" -> null;
+                    default -> throw new UnsupportedOperationException("Unexpected ResultSet method: " + method.getName());
+                }
+            );
+        }
+
+        private static ResultSet singleSectionRow(long id, long deptId, long batchId, String name, int cap, String st) {
+            final boolean[] consumed = {false};
+            return (ResultSet) Proxy.newProxyInstance(
+                ResultSet.class.getClassLoader(),
+                new Class<?>[]{ResultSet.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "next" -> { boolean r = !consumed[0]; consumed[0] = true; yield r; }
+                    case "getLong" -> switch ((String) args[0]) {
+                        case "section_id" -> id;
+                        case "department_id" -> deptId;
+                        case "batch_id" -> batchId;
+                        default -> 0L;
+                    };
+                    case "getInt" -> cap;
+                    case "getString" -> "section_name".equals(args[0]) ? name : st;
+                    case "close" -> null;
+                    default -> throw new UnsupportedOperationException("Unexpected ResultSet method: " + method.getName());
+                }
+            );
+        }
+
+        private static ResultSet singleIntRow(int value) {
+            final boolean[] consumed = {false};
+            return (ResultSet) Proxy.newProxyInstance(
+                ResultSet.class.getClassLoader(),
+                new Class<?>[]{ResultSet.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "next" -> { boolean r = !consumed[0]; consumed[0] = true; yield r; }
+                    case "getInt" -> value;
                     case "close" -> null;
                     default -> throw new UnsupportedOperationException("Unexpected ResultSet method: " + method.getName());
                 }

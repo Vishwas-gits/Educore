@@ -164,4 +164,58 @@ class AcademicManagementServicesTest {
         assertEquals("2026-2030", b.label());
         assertTrue(b.isActive());
     }
+
+    @Test
+    void mandatorySectionAssignmentRejectsNullOrInvalidSectionId() {
+        StudentService adminSvc = new StudentService(new com.educore.StudentDao(), adminSession());
+        assertThrows(ValidationException.class, () -> adminSvc.validateCreateRequest(
+            new com.educore.model.StudentCreateRequest("26CSEA001", "Test", "t@edu.org", null, null, 1L)
+        ));
+        assertThrows(ValidationException.class, () -> adminSvc.validateCreateRequest(
+            new com.educore.model.StudentCreateRequest("26CSEA001", "Test", "t@edu.org", null, null, 1L, 0L)
+        ));
+        assertThrows(ValidationException.class, () -> adminSvc.validateCreateRequest(
+            new com.educore.model.StudentCreateRequest("26CSEA001", "Test", "t@edu.org", null, null, 1L, 10L, -1L)
+        ));
+
+        StudentService staffSvc = new StudentService(new com.educore.StudentDao(), staffSession());
+        assertThrows(UnauthorizedAccessException.class, () -> staffSvc.assignSectionToLegacyStudent(1L, 10L));
+    }
+
+    @Test
+    void batchAndSemesterConsistencyEnforcesFourYearSchedule() {
+        // 2026-2030 batch schedule
+        assertEquals("2026-2027", AcademicTermPolicy.expectedAcademicYearForBatchAndSemester(2026, 1));
+        assertEquals("2026-2027", AcademicTermPolicy.expectedAcademicYearForBatchAndSemester(2026, 2));
+        assertEquals("2027-2028", AcademicTermPolicy.expectedAcademicYearForBatchAndSemester(2026, 3));
+        assertEquals("2027-2028", AcademicTermPolicy.expectedAcademicYearForBatchAndSemester(2026, 4));
+        assertEquals("2028-2029", AcademicTermPolicy.expectedAcademicYearForBatchAndSemester(2026, 5));
+        assertEquals("2028-2029", AcademicTermPolicy.expectedAcademicYearForBatchAndSemester(2026, 6));
+        assertEquals("2029-2030", AcademicTermPolicy.expectedAcademicYearForBatchAndSemester(2026, 7));
+        assertEquals("2029-2030", AcademicTermPolicy.expectedAcademicYearForBatchAndSemester(2026, 8));
+
+        // Academic year before admission rejected
+        assertThrows(ValidationException.class, () ->
+            AcademicTermPolicy.validateAcademicYearNotBeforeAdmission(2026, "2025-2026"));
+
+        // Valid initial enrollment passes; mismatched year rejected
+        assertDoesNotThrow(() -> AcademicTermPolicy.validateInitialEnrollmentForBatch(2026, 2030, 1, "2026-2027", "ODD"));
+        assertThrows(ValidationException.class, () ->
+            AcademicTermPolicy.validateInitialEnrollmentForBatch(2026, 2030, 1, "2027-2028", "ODD"));
+        assertThrows(ValidationException.class, () ->
+            AcademicTermPolicy.validateInitialEnrollmentForBatch(2026, 2030, 3, "2026-2027", "ODD"));
+
+        // Filtering eligible initial enrollments for 2026-2030 student
+        com.educore.model.Student batch2026 = new com.educore.model.Student(
+            1L, "26CSEA001", "Nila", "n@edu.org", null, null, 1L, "CSE", "CSE", "ACTIVE", null,
+            10L, "A", 1L, 2026, 2030, null, null, 0
+        );
+        com.educore.model.Semester s1Good = new com.educore.model.Semester(1L, 1, "2026-2027", "ODD");
+        com.educore.model.Semester s1PreAdm = new com.educore.model.Semester(2L, 1, "2025-2026", "ODD");
+        com.educore.model.Semester s3WrongYr = new com.educore.model.Semester(3L, 3, "2026-2027", "ODD");
+        List<com.educore.model.Semester> eligible = AcademicTermPolicy.filterEligibleInitialEnrollments(
+            batch2026, List.of(s1Good, s1PreAdm, s3WrongYr)
+        );
+        assertEquals(List.of(s1Good), eligible);
+    }
 }

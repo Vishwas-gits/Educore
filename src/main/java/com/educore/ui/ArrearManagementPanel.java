@@ -9,6 +9,7 @@ import com.educore.model.Enrollment;
 import com.educore.model.Section;
 import com.educore.model.Student;
 import com.educore.model.StudentArrear;
+import com.educore.model.Subject;
 import com.educore.service.ArrearService;
 import com.educore.service.BatchService;
 import com.educore.service.DepartmentService;
@@ -24,9 +25,13 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.IntSupplier;
 import javax.swing.*;
 
-/** Subject-wise arrear workflow panel: search, filter, add pending arrear, mark cleared. */
+/**
+ * EDT-safe subject-wise arrear management panel with full filters
+ * (department, batch, section, semester, subject, arrear status).
+ */
 final class ArrearManagementPanel extends JPanel {
     private final ArrearService arrearService;
     private final StudentService studentService;
@@ -35,18 +40,22 @@ final class ArrearManagementPanel extends JPanel {
     private final BatchService batchService;
     private final SectionService sectionService;
     private final SubjectService subjectService;
-    private final boolean admin;
+    private final IntSupplier generation;
     private final Consumer<String> status;
     private final Runnable onDataChanged;
+    private final MutationGate gate = new MutationGate();
+    private final List<JButton> mutationButtons = new ArrayList<>();
 
     private final JComboBox<IdLabel> deptFilter = new JComboBox<>();
     private final JComboBox<IdLabel> batchFilter = new JComboBox<>();
     private final JComboBox<IdLabel> sectionFilter = new JComboBox<>();
     private final JComboBox<String> semFilter = new JComboBox<>(new String[]{"All Sem", "1", "2", "3", "4", "5", "6", "7", "8"});
+    private final JComboBox<IdLabel> subjectFilter = new JComboBox<>();
     private final JComboBox<String> statusFilter = new JComboBox<>(new String[]{"All Status", "PENDING", "CLEARED"});
     private final JLabel summaryLabel = new JLabel(" ");
     private final JTable table = new JTable();
     private final List<StudentArrear> rows = new ArrayList<>();
+    private int loadVersion;
 
     ArrearManagementPanel(
             ArrearService arrearService,
@@ -57,6 +66,7 @@ final class ArrearManagementPanel extends JPanel {
             SectionService sectionService,
             SubjectService subjectService,
             boolean admin,
+            IntSupplier generation,
             Consumer<String> status,
             Runnable onDataChanged) {
         super(new BorderLayout(8, 8));
@@ -67,20 +77,25 @@ final class ArrearManagementPanel extends JPanel {
         this.batchService = batchService;
         this.sectionService = sectionService;
         this.subjectService = subjectService;
-        this.admin = admin;
+        this.generation = generation;
         this.status = status;
         this.onDataChanged = onDataChanged;
         setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
-        JPanel filters = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
-        filters.add(new JLabel("Dept:")); filters.add(deptFilter);
-        filters.add(new JLabel("Batch:")); filters.add(batchFilter);
-        filters.add(new JLabel("Sec:")); filters.add(sectionFilter);
-        filters.add(new JLabel("Sem:")); filters.add(semFilter);
-        filters.add(new JLabel("Status:")); filters.add(statusFilter);
-        JButton searchBtn = new JButton("Filter");
+        JPanel filters = new JPanel(new GridLayout(2, 4, 8, 6));
+        filters.add(labeled("Department", deptFilter));
+        filters.add(labeled("Batch", batchFilter));
+        filters.add(labeled("Section", sectionFilter));
+        filters.add(labeled("Semester", semFilter));
+        filters.add(labeled("Subject", subjectFilter));
+        filters.add(labeled("Status", statusFilter));
+        JButton searchBtn = new JButton("Filter arrears");
         searchBtn.addActionListener(e -> reloadArrears());
-        filters.add(searchBtn);
+        JPanel btnWrap = new JPanel(new BorderLayout());
+        btnWrap.add(new JLabel(" "), BorderLayout.NORTH);
+        btnWrap.add(searchBtn, BorderLayout.CENTER);
+        filters.add(btnWrap);
+        filters.add(new JPanel());
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
         if (admin) {
@@ -88,6 +103,7 @@ final class ArrearManagementPanel extends JPanel {
             addBtn.addActionListener(e -> addArrearDialog());
             JButton clearBtn = new JButton("Mark arrear cleared");
             clearBtn.addActionListener(e -> clearSelectedArrear());
+            mutationButtons.addAll(List.of(addBtn, clearBtn));
             actions.add(addBtn);
             actions.add(clearBtn);
         }
@@ -102,36 +118,53 @@ final class ArrearManagementPanel extends JPanel {
         add(new JScrollPane(table), BorderLayout.CENTER);
     }
 
+    private ArrearFilter captureFilterOnEdt() {
+        return EdtRequestCapture.capture(() -> new ArrearFilter(
+            AcademicStructurePanels.selectedId(deptFilter),
+            AcademicStructurePanels.selectedId(batchFilter),
+            AcademicStructurePanels.selectedId(sectionFilter),
+            semFilter.getSelectedIndex() == 0 ? null : Integer.parseInt((String) semFilter.getSelectedItem()),
+            AcademicStructurePanels.selectedId(subjectFilter),
+            statusFilter.getSelectedIndex() == 0 ? null : (String) statusFilter.getSelectedItem()
+        ));
+    }
+
     void reload() {
-        AcademicStructurePanels.runAsync(this, status, "Loading arrear filters", () -> {
+        ArrearFilter filter = captureFilterOnEdt();
+        int v = ++loadVersion;
+        AcademicStructurePanels.runAsync(this, generation, () -> v == loadVersion, status, "Loading arrear filters", () -> {
             List<Department> ds = departmentService.listDepartments();
             List<Batch> bs = batchService.findAll();
             List<Section> secs = sectionService.findAll();
-            List<StudentArrear> arrears = queryArrears();
-            return new Object[]{ds, bs, secs, arrears};
+            List<Subject> subs = subjectService.searchSubjects(null, null);
+            List<StudentArrear> arrears = arrearService.search(
+                null, filter.deptId(), filter.batchId(), filter.sectionId(),
+                filter.semesterNumber(), filter.subjectId(), filter.status()
+            );
+            return new Object[]{ds, bs, secs, subs, arrears};
         }, arr -> {
             @SuppressWarnings("unchecked") List<Department> ds = (List<Department>) arr[0];
             @SuppressWarnings("unchecked") List<Batch> bs = (List<Batch>) arr[1];
             @SuppressWarnings("unchecked") List<Section> secs = (List<Section>) arr[2];
-            @SuppressWarnings("unchecked") List<StudentArrear> arrears = (List<StudentArrear>) arr[3];
+            @SuppressWarnings("unchecked") List<Subject> subs = (List<Subject>) arr[3];
+            @SuppressWarnings("unchecked") List<StudentArrear> arrears = (List<StudentArrear>) arr[4];
             AcademicStructurePanels.refreshCombo(deptFilter, "All Depts", ds.stream().map(d -> new IdLabel(d.departmentId(), d.departmentCode())).toList());
             AcademicStructurePanels.refreshCombo(batchFilter, "All Batches", bs.stream().map(b -> new IdLabel(b.batchId(), b.label())).toList());
             AcademicStructurePanels.refreshCombo(sectionFilter, "All Sections", secs.stream().map(s -> new IdLabel(s.sectionId(), s.displayLabel())).toList());
+            AcademicStructurePanels.refreshCombo(subjectFilter, "All Subjects", subs.stream().map(s -> new IdLabel(s.subjectId(), s.displayLabel())).toList());
             populateTable(arrears);
         });
     }
 
     private void reloadArrears() {
-        AcademicStructurePanels.runAsync(this, status, "Filtering arrears", this::queryArrears, this::populateTable);
-    }
-
-    private List<StudentArrear> queryArrears() {
-        Long dId = AcademicStructurePanels.selectedId(deptFilter);
-        Long bId = AcademicStructurePanels.selectedId(batchFilter);
-        Long sId = AcademicStructurePanels.selectedId(sectionFilter);
-        Integer sem = semFilter.getSelectedIndex() == 0 ? null : Integer.parseInt((String) semFilter.getSelectedItem());
-        String st = statusFilter.getSelectedIndex() == 0 ? null : (String) statusFilter.getSelectedItem();
-        return arrearService.search(null, dId, bId, sId, sem, null, st);
+        ArrearFilter filter = captureFilterOnEdt();
+        int v = ++loadVersion;
+        AcademicStructurePanels.runAsync(this, generation, () -> v == loadVersion, status, "Filtering arrears",
+            () -> arrearService.search(
+                null, filter.deptId(), filter.batchId(), filter.sectionId(),
+                filter.semesterNumber(), filter.subjectId(), filter.status()
+            ),
+            this::populateTable);
     }
 
     private void populateTable(List<StudentArrear> data) {
@@ -163,9 +196,11 @@ final class ArrearManagementPanel extends JPanel {
     private void addArrearDialog() {
         String regInput = JOptionPane.showInputDialog(this, "Enter student register number:");
         if (regInput == null || regInput.isBlank()) return;
-        AcademicStructurePanels.runAsync(this, status, "Looking up student enrollments", () -> {
-            Student student = studentService.findByRegisterNumber(regInput)
-                .orElseThrow(() -> new IllegalArgumentException("Student not found for register number: " + regInput));
+        String normalizedReg = regInput.strip();
+        int v = ++loadVersion;
+        AcademicStructurePanels.runAsync(this, generation, () -> v == loadVersion, status, "Looking up student enrollments", () -> {
+            Student student = studentService.findByRegisterNumber(normalizedReg)
+                .orElseThrow(() -> new IllegalArgumentException("Student not found for register number: " + normalizedReg));
             List<Enrollment> enrollments = enrollmentService.listEnrollmentHistoryByStudentId(student.studentId());
             if (enrollments.isEmpty()) {
                 throw new IllegalStateException("Student has no enrollment records.");
@@ -215,8 +250,12 @@ final class ArrearManagementPanel extends JPanel {
                 JOptionPane.showMessageDialog(this, "No matching active curriculum subject found for that semester.");
                 return;
             }
-            AcademicStructurePanels.runAsync(this, status, "Recording arrear",
-                () -> arrearService.addArrear(new ArrearCreateRequest(selEnr.id(), selSubj.id(), LocalDate.now(), remarksField.getText())),
+            // Capture immutable request on EDT before background execution
+            ArrearCreateRequest req = EdtRequestCapture.capture(() ->
+                new ArrearCreateRequest(selEnr.id(), selSubj.id(), LocalDate.now(), remarksField.getText())
+            );
+            AcademicStructurePanels.runMutationAsync(this, generation, gate, mutationButtons, status, "Recording arrear",
+                () -> arrearService.addArrear(req),
                 created -> { reloadArrears(); onDataChanged.run(); });
         });
     }
@@ -236,8 +275,25 @@ final class ArrearManagementPanel extends JPanel {
             "Mark arrear cleared for " + selected.registerNumber() + " — " + selected.subjectCode() + "?\nOptional clearance remarks:",
             "Cleared in supplementary exam");
         if (remarks == null) return;
-        AcademicStructurePanels.runAsync(this, status, "Clearing arrear",
-            () -> arrearService.clearArrear(new ArrearClearRequest(selected.arrearId(), LocalDate.now(), remarks)),
+        ArrearClearRequest req = new ArrearClearRequest(selected.arrearId(), LocalDate.now(), remarks);
+        AcademicStructurePanels.runMutationAsync(this, generation, gate, mutationButtons, status, "Clearing arrear",
+            () -> arrearService.clearArrear(req),
             cleared -> { reloadArrears(); onDataChanged.run(); });
     }
+
+    private static JPanel labeled(String title, JComponent field) {
+        JPanel p = new JPanel(new BorderLayout(0, 2));
+        p.add(new JLabel(title), BorderLayout.NORTH);
+        p.add(field, BorderLayout.CENTER);
+        return p;
+    }
+
+    private record ArrearFilter(
+        Long deptId,
+        Long batchId,
+        Long sectionId,
+        Integer semesterNumber,
+        Long subjectId,
+        String status
+    ) {}
 }

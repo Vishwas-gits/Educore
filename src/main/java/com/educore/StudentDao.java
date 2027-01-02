@@ -223,29 +223,34 @@ public class StudentDao {
             throw new ValidationException("A valid department is required.");
         }
         Long sectionId = request.sectionId();
-        if (sectionId != null && sectionId <= 0) {
-            throw new ValidationException("A valid section is required.");
+        if (sectionId == null || sectionId <= 0) {
+            throw new ValidationException("A valid section assignment is required for new student registration.");
+        }
+        Long batchId = request.batchId();
+        if (batchId != null && batchId <= 0) {
+            throw new ValidationException("A valid admission batch is required.");
         }
 
         return executeInTransaction(db, conn -> {
             if (!departmentExists(conn, departmentId)) {
                 throw new ValidationException("Selected department does not exist.");
             }
-            if (sectionId != null) {
-                SectionDao.LockedSection locked = SectionDao.lockSection(conn, sectionId)
-                    .orElseThrow(() -> new ValidationException("Selected section does not exist."));
-                if (!"ACTIVE".equalsIgnoreCase(locked.status())) {
-                    throw new ConflictException("Selected section is inactive and cannot accept students.");
-                }
-                if (locked.departmentId() != departmentId) {
-                    throw new ValidationException("Selected section does not belong to the chosen department.");
-                }
-                int occupied = SectionDao.countOccupied(conn, sectionId);
-                if (occupied >= locked.capacity()) {
-                    throw new ConflictException(
-                        "Selected section is full (" + occupied + "/" + locked.capacity() + " seats occupied)."
-                    );
-                }
+            SectionDao.LockedSection locked = SectionDao.lockSection(conn, sectionId)
+                .orElseThrow(() -> new ValidationException("Selected section does not exist."));
+            if (!"ACTIVE".equalsIgnoreCase(locked.status())) {
+                throw new ConflictException("Selected section is inactive and cannot accept students.");
+            }
+            if (locked.departmentId() != departmentId) {
+                throw new ValidationException("Selected section does not belong to the chosen department.");
+            }
+            if (batchId != null && locked.batchId() != batchId) {
+                throw new ValidationException("Selected section does not belong to the chosen admission batch.");
+            }
+            int occupied = SectionDao.countOccupied(conn, sectionId);
+            if (occupied >= locked.capacity()) {
+                throw new ConflictException(
+                    "Selected section is full (" + occupied + "/" + locked.capacity() + " seats occupied)."
+                );
             }
             if (registerNumberExists(conn, registerNumber)) {
                 throw new ConflictException("Register number already exists.");
@@ -254,11 +259,9 @@ public class StudentDao {
                 throw new ConflictException("Email address already exists.");
             }
 
-            long generatedStudentId = sectionId == null
-                ? insertStudent(conn, registerNumber, studentName, email, phone, dateOfBirth, departmentId)
-                : insertStudentWithSection(
-                    conn, registerNumber, studentName, email, phone, dateOfBirth, departmentId, sectionId
-                );
+            long generatedStudentId = insertStudentWithSection(
+                conn, registerNumber, studentName, email, phone, dateOfBirth, departmentId, sectionId
+            );
 
             Student created = findById(conn, generatedStudentId)
                 .orElseThrow(() -> new SQLException(
@@ -362,6 +365,70 @@ public class StudentDao {
 
     public Student deactivateById(Long studentId) throws SQLException {
         return deactivateById(DatabaseConnection::getConnection, studentId);
+    }
+
+    /**
+     * Administrator-controlled one-time permanent section assignment for legacy unassigned students.
+     * Rejects students who already have a permanent section, inactive sections, full sections,
+     * and department-section mismatches.
+     */
+    public Student assignSectionOnce(Long studentId, Long sectionId, Long adminUserId) throws SQLException {
+        return assignSectionOnce(DatabaseConnection::getConnection, studentId, sectionId, adminUserId);
+    }
+
+    Student assignSectionOnce(
+            ConnectionSupplier connectionSupplier, Long studentId, Long sectionId, Long adminUserId)
+            throws SQLException {
+        if (studentId == null || studentId <= 0) {
+            throw new ValidationException("A valid student ID is required.");
+        }
+        if (sectionId == null || sectionId <= 0) {
+            throw new ValidationException("A valid section ID is required.");
+        }
+        try (Connection db = connectionSupplier.get()) {
+            return executeInTransaction(db, conn -> {
+                if (!lockStudentForUpdate(conn, studentId)) {
+                    throw new ResourceNotFoundException("Student record was not found.");
+                }
+                Student existing = findById(conn, studentId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Student record was not found."));
+                if (existing.sectionId() != null) {
+                    throw new ConflictException("Student already has a permanent section assignment and cannot be moved.");
+                }
+                SectionDao.LockedSection locked = SectionDao.lockSection(conn, sectionId)
+                    .orElseThrow(() -> new ValidationException("Selected section does not exist."));
+                if (!"ACTIVE".equalsIgnoreCase(locked.status())) {
+                    throw new ConflictException("Selected section is inactive and cannot accept students.");
+                }
+                if (!Objects.equals(existing.departmentId(), locked.departmentId())) {
+                    throw new ValidationException("Selected section does not belong to the student's department.");
+                }
+                int occupied = SectionDao.countOccupied(conn, sectionId);
+                if (occupied >= locked.capacity()) {
+                    throw new ConflictException(
+                        "Selected section is full (" + occupied + "/" + locked.capacity() + " seats occupied)."
+                    );
+                }
+                try (PreparedStatement stmt = conn.prepareStatement(
+                        "UPDATE students SET section_id = ? WHERE student_id = ? AND section_id IS NULL")) {
+                    stmt.setLong(1, sectionId);
+                    stmt.setLong(2, studentId);
+                    if (stmt.executeUpdate() != 1) {
+                        throw new ConflictException("Student section could not be assigned (already assigned).");
+                    }
+                }
+                if (adminUserId != null && adminUserId > 0) {
+                    try (PreparedStatement aud = conn.prepareStatement(
+                            "INSERT INTO audit_log (user_id, action_type, table_name, record_id) VALUES (?, 'SECTION_ASSIGN', 'STUDENTS', ?)")) {
+                        aud.setLong(1, adminUserId);
+                        aud.setLong(2, studentId);
+                        aud.executeUpdate();
+                    }
+                }
+                return findById(conn, studentId)
+                    .orElseThrow(() -> new SQLException("Updated student could not be retrieved before commit."));
+            });
+        }
     }
 
     Student deactivateById(ConnectionSupplier connectionSupplier, Long studentId) throws SQLException {

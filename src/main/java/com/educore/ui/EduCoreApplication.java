@@ -119,15 +119,18 @@ public final class EduCoreApplication {
             .map(student -> new EduCoreFrontend.Student(
                 student.registerNumber(),
                 student.studentName(),
-                student.sectionName() != null
-                    ? student.departmentCode() + "-" + student.sectionName() + " (" + student.batchLabel() + ")"
-                    : student.departmentCode(),
-                student.currentSemesterLabel() + (student.pendingArrearCount() > 0
-                    ? " | " + student.pendingArrearCount() + " Arrear(s)"
-                    : ""),
+                student.departmentCode(),
+                student.currentSemesterLabel(),
                 null,
                 null,
-                student.status()))
+                student.status(),
+                student.sectionLabel(),
+                student.batchLabel(),
+                student.yearOfStudyLabel(),
+                student.currentAcademicYear(),
+                student.currentTerm(),
+                Integer.toString(student.pendingArrearCount()),
+                student.promotionEligibilityLabel()))
             .toList();
     }
 

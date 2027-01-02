@@ -68,7 +68,17 @@ BEGIN
     END;
     IF NOT v_failed THEN RAISE_APPLICATION_ERROR(-20905, 'FAIL: Cross-department section assignment was not rejected.'); END IF;
 
-    -- 6. Permanent section immutability
+    -- 6. Missing section_id on new INSERT rejected (-20026)
+    v_failed := FALSE;
+    BEGIN
+        INSERT INTO students (register_number, student_name, email, department_id)
+        VALUES ('T06NOSEC', 'No Section', 't06nosec@test.edu', v_dept1);
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLCODE = -20026 THEN v_failed := TRUE; ELSE RAISE; END IF;
+    END;
+    IF NOT v_failed THEN RAISE_APPLICATION_ERROR(-20906, 'FAIL: New student INSERT without section_id was not rejected.'); END IF;
+
+    -- 7. Permanent section immutability
     INSERT INTO students (register_number, student_name, email, department_id, section_id)
     VALUES ('T06PERM', 'Perm Sec', 't06perm@test.edu', v_dept1, v_sec1) RETURNING student_id INTO v_stu;
 
@@ -81,6 +91,6 @@ BEGIN
     IF NOT v_failed THEN RAISE_APPLICATION_ERROR(-20906, 'FAIL: Clearing permanent student section was not rejected.'); END IF;
 
     ROLLBACK TO sp_t06;
-    DBMS_OUTPUT.PUT_LINE('[PASS] 06_academic_structure_tests: All 6 assertions passed.');
+    DBMS_OUTPUT.PUT_LINE('[PASS] 06_academic_structure_tests: All 7 assertions passed.');
 END;
 /

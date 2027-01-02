@@ -96,5 +96,28 @@ class AcademicManagementUiTest {
         model.setCandidates(List.of(eligible));
         assertTrue(model.selectedForPromotion().isEmpty());
         assertTrue(model.selectedForGraduation().isEmpty());
+
+        // Selection disabled during refresh
+        model.setSelectionEnabled(false);
+        assertFalse(model.isCellEditable(0, 0));
+        model.setValueAt(Boolean.TRUE, 0, 0);
+        assertTrue(model.selectedForPromotion().isEmpty());
+    }
+
+    @Test
+    void studentDirectoryRecordStoresSeparateAcademicFieldsWithoutConcatenation() {
+        EduCoreFrontend.Student display = new EduCoreFrontend.Student(
+            "26CSEA001", "Vishwajith", "CSE", "Semester 2", null, null, "ACTIVE",
+            "CSE-A", "2026-2030", "1st Year", "2026-2027", "EVEN", "0", "ELIGIBLE"
+        );
+        assertEquals("CSE", display.dept());
+        assertEquals("CSE-A", display.section());
+        assertEquals("2026-2030", display.batch());
+        assertEquals("1st Year", display.yearOfStudy());
+        assertEquals("Semester 2", display.semester());
+        assertEquals("2026-2027", display.academicYear());
+        assertEquals("EVEN", display.term());
+        assertEquals("0", display.pendingArrears());
+        assertEquals("ELIGIBLE", display.eligibility());
     }
 }

@@ -186,6 +186,13 @@ COMPOUND TRIGGER
 
     BEFORE EACH ROW IS
     BEGIN
+        IF INSERTING AND :NEW.section_id IS NULL THEN
+            RAISE_APPLICATION_ERROR(
+                -20026,
+                'New student registration requires a valid section assignment.'
+            );
+        END IF;
+
         IF UPDATING THEN
             IF :OLD.section_id IS NOT NULL
                AND (:NEW.section_id IS NULL OR :NEW.section_id <> :OLD.section_id) THEN
@@ -334,4 +341,66 @@ BEGIN
         );
     END IF;
 END trg_student_arrears_validate;
+/
+
+-- Trigger validating enrollment academic year against student admission batch
+CREATE OR REPLACE TRIGGER trg_enrollments_batch_validate
+BEFORE INSERT ON enrollments
+FOR EACH ROW
+DECLARE
+    v_admission_year batches.admission_year%TYPE;
+    v_sem_num        semesters.semester_number%TYPE;
+    v_acad_year      semesters.academic_year%TYPE;
+    v_sem_start_year NUMBER;
+    v_expected_start NUMBER;
+    v_prior_count    NUMBER;
+BEGIN
+    BEGIN
+        SELECT b.admission_year
+        INTO v_admission_year
+        FROM students s
+        JOIN sections sec ON sec.section_id = s.section_id
+        JOIN batches b ON b.batch_id = sec.batch_id
+        WHERE s.student_id = :NEW.student_id;
+    EXCEPTION
+        WHEN NO_DATA_FOUND THEN
+            v_admission_year := NULL;
+    END;
+
+    IF v_admission_year IS NULL THEN
+        RETURN;
+    END IF;
+
+    SELECT semester_number, academic_year
+    INTO v_sem_num, v_acad_year
+    FROM semesters
+    WHERE semester_id = :NEW.semester_id;
+
+    v_sem_start_year := TO_NUMBER(SUBSTR(v_acad_year, 1, 4));
+    IF v_sem_start_year < v_admission_year THEN
+        RAISE_APPLICATION_ERROR(
+            -20041,
+            'Enrollment academic year (' || v_acad_year ||
+            ') cannot precede student admission batch year (' || v_admission_year || ').'
+        );
+    END IF;
+
+    SELECT COUNT(*)
+    INTO v_prior_count
+    FROM enrollments
+    WHERE student_id = :NEW.student_id;
+
+    IF v_prior_count = 0 THEN
+        v_expected_start := v_admission_year + FLOOR((v_sem_num - 1) / 2);
+        IF v_sem_start_year <> v_expected_start THEN
+            RAISE_APPLICATION_ERROR(
+                -20042,
+                'Initial enrollment for Semester ' || v_sem_num ||
+                ' in batch ' || v_admission_year || '-' || (v_admission_year + 4) ||
+                ' requires academic year ' || v_expected_start || '-' || (v_expected_start + 1) ||
+                ' (got ' || v_acad_year || ').'
+            );
+        END IF;
+    END IF;
+END trg_enrollments_batch_validate;
 /

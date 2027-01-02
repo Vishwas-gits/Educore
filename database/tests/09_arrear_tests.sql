@@ -10,6 +10,8 @@ SET SERVEROUTPUT ON SIZE UNLIMITED
 DECLARE
     v_d1     NUMBER;
     v_d2     NUMBER;
+    v_b      NUMBER;
+    v_sec    NUMBER;
     v_u      NUMBER;
     v_sem1   NUMBER;
     v_stu    NUMBER;
@@ -25,9 +27,11 @@ BEGIN
 
     INSERT INTO departments (department_code, department_name) VALUES ('T09D1', 'Test Dept 09 A') RETURNING department_id INTO v_d1;
     INSERT INTO departments (department_code, department_name) VALUES ('T09D2', 'Test Dept 09 B') RETURNING department_id INTO v_d2;
+    INSERT INTO batches (admission_year, graduation_year) VALUES (2042, 2046) RETURNING batch_id INTO v_b;
+    INSERT INTO sections (department_id, batch_id, section_name, capacity) VALUES (v_d1, v_b, 'A', 60) RETURNING section_id INTO v_sec;
     INSERT INTO users (username, password_hash, user_role) VALUES ('t09_admin', 'hash', 'ADMIN') RETURNING user_id INTO v_u;
     INSERT INTO semesters (semester_number, academic_year, term) VALUES (1, '2042-2043', 'ODD') RETURNING semester_id INTO v_sem1;
-    INSERT INTO students (register_number, student_name, email, department_id) VALUES ('T09S1', 'Arrear Student', 't09s1@test.edu', v_d1) RETURNING student_id INTO v_stu;
+    INSERT INTO students (register_number, student_name, email, department_id, section_id) VALUES ('T09S1', 'Arrear Student', 't09s1@test.edu', v_d1, v_sec) RETURNING student_id INTO v_stu;
     INSERT INTO enrollments (student_id, semester_id, status) VALUES (v_stu, v_sem1, 'ACTIVE') RETURNING enrollment_id INTO v_enr;
 
     INSERT INTO subjects (subject_code, subject_name, credits) VALUES ('T09C1', 'Test Course 09', 4) RETURNING subject_id INTO v_s1;

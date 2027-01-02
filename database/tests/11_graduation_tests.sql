@@ -10,6 +10,8 @@ SET SERVEROUTPUT ON SIZE UNLIMITED
 
 DECLARE
     v_dept    NUMBER;
+    v_b       NUMBER;
+    v_sec     NUMBER;
     v_u       NUMBER;
     v_sem7    NUMBER;
     v_sem8    NUMBER;
@@ -27,11 +29,13 @@ BEGIN
     SAVEPOINT sp_t11;
 
     INSERT INTO departments (department_code, department_name) VALUES ('T11D', 'Test Dept 11') RETURNING department_id INTO v_dept;
+    INSERT INTO batches (admission_year, graduation_year) VALUES (2041, 2045) RETURNING batch_id INTO v_b;
+    INSERT INTO sections (department_id, batch_id, section_name, capacity) VALUES (v_dept, v_b, 'A', 60) RETURNING section_id INTO v_sec;
     INSERT INTO users (username, password_hash, user_role) VALUES ('t11_admin', 'hash', 'ADMIN') RETURNING user_id INTO v_u;
     INSERT INTO semesters (semester_number, academic_year, term) VALUES (7, '2044-2045', 'ODD') RETURNING semester_id INTO v_sem7;
     INSERT INTO semesters (semester_number, academic_year, term) VALUES (8, '2044-2045', 'EVEN') RETURNING semester_id INTO v_sem8;
-    INSERT INTO students (register_number, student_name, email, department_id) VALUES ('T11S7', 'Sem7 Student', 't11s7@test.edu', v_dept) RETURNING student_id INTO v_stu7;
-    INSERT INTO students (register_number, student_name, email, department_id) VALUES ('T11S8', 'Sem8 Student', 't11s8@test.edu', v_dept) RETURNING student_id INTO v_stu8;
+    INSERT INTO students (register_number, student_name, email, department_id, section_id) VALUES ('T11S7', 'Sem7 Student', 't11s7@test.edu', v_dept, v_sec) RETURNING student_id INTO v_stu7;
+    INSERT INTO students (register_number, student_name, email, department_id, section_id) VALUES ('T11S8', 'Sem8 Student', 't11s8@test.edu', v_dept, v_sec) RETURNING student_id INTO v_stu8;
     INSERT INTO enrollments (student_id, semester_id, status) VALUES (v_stu7, v_sem7, 'ACTIVE');
     INSERT INTO enrollments (student_id, semester_id, status) VALUES (v_stu8, v_sem8, 'ACTIVE') RETURNING enrollment_id INTO v_enr8;
     INSERT INTO subjects (subject_code, subject_name, credits) VALUES ('T11SUB8', 'Capstone 11', 4) RETURNING subject_id INTO v_subj;
