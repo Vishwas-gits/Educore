@@ -87,5 +87,5 @@ No screenshot was fabricated.
 
 Corrected frontend changes are committed and pushed only to `feature/frontend`. No backend business logic or database scripts were modified.
 
-Commit: `7500e2779944ad8623f80ecd9a336032db1b73eb`  
+Commit: `7500e2779944ad8623f80ecd9a336032db1b73eb`
 Commit URL: https://github.com/Vishwas-gits/Educore/commit/7500e2779944ad8623f80ecd9a336032db1b73eb
