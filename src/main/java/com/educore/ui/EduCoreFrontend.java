@@ -53,6 +53,7 @@ public final class EduCoreFrontend extends JPanel {
     private final Map<String,Student> saved=new LinkedHashMap<>(), recent=new LinkedHashMap<>();
     private final List<Student> results=new ArrayList<>();
     private boolean dark;
+    boolean isDarkTheme() { return dark; }
     private final BufferedImage campus=decode(CAMPUS);
     static BufferedImage decode(byte[] data) {
         try {return ImageIO.read(new ByteArrayInputStream(data));}
@@ -193,7 +194,7 @@ public final class EduCoreFrontend extends JPanel {
                 text(g,tabs[k],c,13,true,39,24);
             });
         }
-        theme=button("Toggle theme",()->{dark=!dark;repaint();},(g,w,h,over)->{
+        theme=button("Toggle theme",()->{dark=!dark;firePropertyChange("darkTheme", !dark, dark);repaint();},(g,w,h,over)->{
             if(over)box(g,soft(),0,0,w,h,10);
             icon(g,dark?"sun":"moon",9,9,20,muted());
         });
@@ -354,7 +355,7 @@ public final class EduCoreFrontend extends JPanel {
             int size=k==0?123:104;nav[k].setBounds(x,14,size,38);x+=size+5;
         }
         logout.setVisible(logoutAction!=null);
-        logout.setBounds(right-108,14,70,38);
+        logout.setBounds(right-132,14,94,38);
         theme.setBounds(right-38,14,38,38);
         int sy=top-100;
         query.setBounds(margin+75,sy+5,323,38);

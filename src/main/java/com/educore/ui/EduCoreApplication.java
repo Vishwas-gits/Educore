@@ -43,10 +43,19 @@ public final class EduCoreApplication {
         EduCoreFrontend directory = new EduCoreFrontend();
         JTabbedPane workspace = new JTabbedPane();
         workspace.addTab("Student directory", directory);
+        new ManagementStyle(false).styleTabs(workspace);
+        directory.addPropertyChangeListener("darkTheme", event -> {
+            boolean dark = directory.isDarkTheme();
+            new ManagementStyle(dark).styleTabs(workspace);
+            for (int i = 0; i < workspace.getTabCount(); i++) {
+                if (workspace.getComponentAt(i) instanceof EduCoreManagementPanel panel) panel.applyTheme(dark);
+            }
+        });
         WorkspaceController controller = new WorkspaceController(
             cards, root, workspace, loginScreen, directory, authService::logout,
             () -> {
                 EduCoreManagementPanel panel = new EduCoreManagementPanel(session);
+                if (directory.isDarkTheme()) panel.applyTheme(true);
                 return new WorkspaceController.ManagementHandle(panel, panel::invalidatePendingResults);
             });
 

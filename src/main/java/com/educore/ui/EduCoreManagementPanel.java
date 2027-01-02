@@ -20,11 +20,9 @@ import com.educore.service.SemesterService;
 import com.educore.service.StudentService;
 import com.educore.service.UserSession;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.GridLayout;
@@ -43,7 +41,6 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTable;
-import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingWorker;
 import javax.swing.table.AbstractTableModel;
@@ -71,7 +68,7 @@ public final class EduCoreManagementPanel extends JPanel {
     private final JTable departmentTable = new JTable();
     private final JTable semesterTable = new JTable();
     private final JTable enrollmentTable = new JTable();
-    private final JTextArea dashboard = new JTextArea();
+    private final ManagementDashboard dashboard = new ManagementDashboard(this::loadReports);
     private final JLabel status = new JLabel("Ready");
     private final boolean admin;
     private final MutationGate mutationGate = new MutationGate();
@@ -87,16 +84,17 @@ public final class EduCoreManagementPanel extends JPanel {
         this.reports = new ReportService(session);
         this.admin = UiPermissions.canManage(session);
         setLayout(new BorderLayout());
-        setBackground(new Color(246, 247, 252));
+        setBorder(BorderFactory.createEmptyBorder(0, 18, 8, 18));
         add(header(), BorderLayout.NORTH);
         JTabbedPane tabs = new JTabbedPane();
-        tabs.addTab("Dashboard", dashboardPanel());
+        tabs.addTab("Dashboard", dashboard);
         tabs.addTab("Students", studentPanel());
         tabs.addTab("Departments", departmentPanel());
         tabs.addTab("Semesters", semesterPanel());
         tabs.addTab("Enrollment", enrollmentPanel());
         add(tabs, BorderLayout.CENTER);
         add(status, BorderLayout.SOUTH);
+        applyTheme(false);
         loadReferences();
         loadReports();
         searchStudents();
@@ -108,31 +106,18 @@ public final class EduCoreManagementPanel extends JPanel {
 
     private JComponent header() {
         JPanel panel = new JPanel(new BorderLayout());
-        panel.setBackground(new Color(37, 87, 223));
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 18, 12, 18));
-        JLabel title = new JLabel("EduCore | Administration");
-        title.setForeground(Color.WHITE);
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 20f));
+        panel.setBorder(BorderFactory.createEmptyBorder(12, 0, 12, 0));
+        JLabel title = new JLabel("EduCore  /  Administration");
+        title.putClientProperty("style", "title");
         panel.add(title, BorderLayout.WEST);
-        JLabel role = new JLabel(admin ? "Administrator" : "Viewer");
-        role.setForeground(Color.WHITE);
-        panel.add(role, BorderLayout.EAST);
+        panel.add(new JLabel(admin ? "Administrator" : "Viewer"), BorderLayout.EAST);
         return panel;
     }
 
-    private JPanel dashboardPanel() {
-        JPanel panel = new JPanel(new BorderLayout(12, 12));
-        panel.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
-        dashboard.setEditable(false);
-        dashboard.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 14));
-        dashboard.setBorder(BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(new Color(225, 229, 239)),
-            BorderFactory.createEmptyBorder(16, 16, 16, 16)));
-        panel.add(new JScrollPane(dashboard), BorderLayout.CENTER);
-        JButton refresh = new JButton("Refresh reports");
-        refresh.addActionListener(event -> loadReports());
-        panel.add(refresh, BorderLayout.SOUTH);
-        return panel;
+    void applyTheme(boolean dark) {
+        new ManagementStyle(dark).apply(this);
+        revalidate();
+        repaint();
     }
 
     private JPanel studentPanel() {
@@ -281,18 +266,7 @@ public final class EduCoreManagementPanel extends JPanel {
             List<SemesterStudentCount> sc = reports.getCurrentSemesterStudentCounts();
             return new ReportData(dc, sc);
         }, data -> {
-            StringBuilder out = new StringBuilder("DEPARTMENT STUDENT COUNTS\n");
-            for (DepartmentStudentCount item : data.departments) {
-                out.append(item.departmentCode()).append(" | ").append(item.departmentName())
-                    .append(" | ").append(item.studentCount()).append('\n');
-            }
-            out.append("\nSEMESTER ACTIVE STUDENT COUNTS\n");
-            for (SemesterStudentCount item : data.semesters) {
-                out.append("Semester ").append(item.semesterNumber()).append(" | ")
-                    .append(item.academicYear()).append(" | ").append(item.term())
-                    .append(" | ").append(item.activeStudentCount()).append('\n');
-            }
-            dashboard.setText(out.toString());
+            dashboard.updateReports(data.departments, data.semesters);
         });
     }
 
