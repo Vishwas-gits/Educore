@@ -17,7 +17,7 @@ Implemented, integrated, verified, and documented the complete **Academic Manage
   - `5cc37b8` — `feat(ui): add 11-screen sidebar management UI for batches, sections, subjects, arrears, selective promotion, graduation and reports`
   - `412b9ff` — `feat(db): add 2160-student synthetic demo seed and SQL verification suites 06-14`
   - `dace741` — `test: add unit, Swing UI, and live Oracle integration suites for academic management`
-  - *(Final documentation commit recorded after saving this report)*
+  - `8a78134` — `docs: add academic management ER diagram, data dictionary, architecture, migration, demo and test reports`
 
 ## 4. Files Created
 - **Database**: `database/06_demo_seed_2160.sql`, `database/migrations/07_academic_structure.sql`, `08_subject_arrear_management.sql`, `09_academic_constraints.sql`, `database/tests/06_academic_structure_tests.sql` .. `14_migration_integrity_tests.sql`
