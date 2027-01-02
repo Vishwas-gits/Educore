@@ -1450,4 +1450,22 @@ class StudentDaoTest {
             }
         );
     }
+
+    @Test
+    void exactSemesterIncludesYearThroughIdAndKeepsCombinedFilters() {
+        var q = StudentDao.buildSearchQuery("nila", 2L, null, 12L);
+        assertTrue(q.sql().contains("e.status = 'ACTIVE'"));
+        assertTrue(q.sql().contains("s.department_id = ?"));
+        assertTrue(q.sql().contains("e.semester_id = ?"));
+        assertFalse(q.sql().contains("t.semester_number = ?"));
+        assertEquals(java.util.List.of("NILA", "%NILA%", 2L, 12L), q.parameters());
+    }
+
+    @Test
+    void allSemestersIncludesStudentsWithoutEnrollments() {
+        var q = StudentDao.buildSearchQuery(null, null, null, null);
+        assertTrue(q.sql().contains("LEFT JOIN enrollments"));
+        assertFalse(q.sql().contains("WHERE"));
+        assertTrue(q.parameters().isEmpty());
+    }
 }

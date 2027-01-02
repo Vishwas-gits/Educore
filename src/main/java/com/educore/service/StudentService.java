@@ -320,6 +320,21 @@ public final class StudentService {
         }
     }
 
+    /** Match the exact active semester, including its academic year. Null selects all semesters. */
+    public List<Student> searchBySemesterId(String keyword, Long departmentId, Long semesterId) {
+        String normalized = validateOptionalKeyword(keyword);
+        Long department = validateOptionalDepartmentId(departmentId);
+        if (semesterId != null && semesterId <= 0) {
+            throw new ValidationException("Semester ID must be positive.");
+        }
+        userSession.requireAuthenticatedUser();
+        try {
+            return studentDao.searchBySemesterId(normalized, department, semesterId);
+        } catch (SQLException ex) {
+            throw translateSqlException(ex);
+        }
+    }
+
     private String validateOptionalKeyword(String keyword) {
         if (keyword == null || keyword.isBlank()) {
             return null;

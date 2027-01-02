@@ -27,6 +27,7 @@ import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
+import java.awt.GridLayout;
 import java.awt.Insets;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -63,6 +64,9 @@ public final class EduCoreManagementPanel extends JPanel {
     private final JTextField studentSearch = new JTextField();
     private final JComboBox<DepartmentOption> departmentFilter = new JComboBox<>();
     private final JComboBox<SemesterOption> semesterFilter = new JComboBox<>();
+    private final JLabel studentResults = new JLabel(" ");
+    private int searchVersion;
+    private int reportVersion;
     private final JTable studentTable = new JTable();
     private final JTable departmentTable = new JTable();
     private final JTable semesterTable = new JTable();
@@ -134,16 +138,12 @@ public final class EduCoreManagementPanel extends JPanel {
     private JPanel studentPanel() {
         JPanel panel = new JPanel(new BorderLayout(8, 8));
         panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
-        JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        studentSearch.setPreferredSize(new Dimension(220, 28));
-        departmentFilter.setPreferredSize(new Dimension(180, 28));
-        semesterFilter.setPreferredSize(new Dimension(170, 28));
-        controls.add(new JLabel("Name/register"));
-        controls.add(studentSearch);
-        controls.add(new JLabel("Department"));
-        controls.add(departmentFilter);
-        controls.add(new JLabel("Semester"));
-        controls.add(semesterFilter);
+        JPanel filters = new JPanel(new GridLayout(1, 3, 12, 0));
+        filters.add(filterField("Name/register", studentSearch));
+        filters.add(filterField("Department", departmentFilter));
+        filters.add(filterField("Semester", semesterFilter));
+        JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3));
+        studentSearch.addActionListener(event -> searchStudents());
         JButton search = new JButton("Search");
         search.addActionListener(event -> searchStudents());
         controls.add(search);
@@ -162,10 +162,23 @@ public final class EduCoreManagementPanel extends JPanel {
             controls.add(deactivate);
             controls.add(delete);
         }
-        panel.add(controls, BorderLayout.NORTH);
+        JPanel toolbar = new JPanel(new BorderLayout(8, 6));
+        toolbar.add(filters, BorderLayout.NORTH);
+        toolbar.add(controls, BorderLayout.CENTER);
+        toolbar.add(studentResults, BorderLayout.SOUTH);
+        panel.add(toolbar, BorderLayout.NORTH);
         studentTable.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
         panel.add(new JScrollPane(studentTable), BorderLayout.CENTER);
         return panel;
+    }
+
+    private static JPanel filterField(String title, JComponent input) {
+        JPanel field = new JPanel(new BorderLayout(0, 4));
+        JLabel label = new JLabel(title);
+        label.setLabelFor(input);
+        field.add(label, BorderLayout.NORTH);
+        field.add(input, BorderLayout.CENTER);
+        return field;
     }
 
     private JPanel departmentPanel() {
@@ -241,19 +254,29 @@ public final class EduCoreManagementPanel extends JPanel {
             departmentRows.addAll(data.departments);
             semesterRows.clear();
             semesterRows.addAll(data.semesters);
+            Long previousDepartment = selectedDepartmentId();
+            Long previousSemester = selectedSemesterId();
             departmentFilter.removeAllItems();
             departmentFilter.addItem(DepartmentOption.ALL);
             departmentRows.forEach(d -> departmentFilter.addItem(new DepartmentOption(d)));
             semesterFilter.removeAllItems();
             semesterFilter.addItem(SemesterOption.ALL);
             semesterRows.forEach(s -> semesterFilter.addItem(new SemesterOption(s)));
+            for (int i = 1; i < departmentFilter.getItemCount(); i++) {
+                if (departmentFilter.getItemAt(i).id.equals(previousDepartment)) departmentFilter.setSelectedIndex(i);
+            }
+            for (int i = 1; i < semesterFilter.getItemCount(); i++) {
+                if (semesterFilter.getItemAt(i).id.equals(previousSemester)) semesterFilter.setSelectedIndex(i);
+            }
+            if (previousDepartment != null || previousSemester != null) searchStudents();
             departmentTable.setModel(new DepartmentTableModel(departmentRows));
             semesterTable.setModel(new SemesterTableModel(semesterRows));
         });
     }
 
     private void loadReports() {
-        run("Loading dashboard reports", () -> {
+        int version = ++reportVersion;
+        run(() -> version == reportVersion, "Loading dashboard reports", () -> {
             List<DepartmentStudentCount> dc = reports.getDepartmentStudentCounts();
             List<SemesterStudentCount> sc = reports.getCurrentSemesterStudentCounts();
             return new ReportData(dc, sc);
@@ -275,13 +298,23 @@ public final class EduCoreManagementPanel extends JPanel {
 
     private void searchStudents() {
         Long departmentId = selectedDepartmentId();
-        Integer semester = selectedSemesterNumber();
+        Long semesterId = selectedSemesterId();
         String keyword = studentSearch.getText();
-        run("Searching students", () -> students.search(keyword, departmentId, semester), data -> {
-            studentRows.clear();
+        int version = ++searchVersion;
+        studentResults.setText(" ");
+        studentRows.clear();
+        studentTable.setModel(new StudentTableModel(studentRows));
+        run(() -> version == searchVersion, "Searching students",
+                () -> students.searchBySemesterId(keyword, departmentId, semesterId), data -> {
             studentRows.addAll(data);
             studentTable.setModel(new StudentTableModel(studentRows));
+            studentResults.setText(resultSummary(data.size()));
         });
+    }
+
+    static String resultSummary(int count) {
+        if (count == 0) return "No matching students found. Try another name or clear the filters.";
+        return count == 1 ? "1 student" : count + " students";
     }
 
     private Long selectedDepartmentId() {
@@ -289,9 +322,15 @@ public final class EduCoreManagementPanel extends JPanel {
         return option == null ? null : option.id;
     }
 
-    private Integer selectedSemesterNumber() {
+    private Long selectedSemesterId() {
         SemesterOption option = (SemesterOption) semesterFilter.getSelectedItem();
-        return option == null ? null : option.number;
+        return option == null ? null : option.id;
+    }
+
+    private void studentChanged(String message) {
+        searchStudents();
+        loadReports();
+        showInfo(message);
     }
 
     private void addStudent() {
@@ -305,8 +344,7 @@ public final class EduCoreManagementPanel extends JPanel {
             return;
         }
         runMutation("Adding student", () -> students.createStudent(request), ignored -> {
-            showInfo("Student added.");
-            searchStudents();
+            studentChanged("Student added.");
         });
     }
 
@@ -323,8 +361,7 @@ public final class EduCoreManagementPanel extends JPanel {
             return;
         }
         runMutation("Updating student", () -> students.updateStudent(selected.studentId(), request), ignored -> {
-            showInfo("Student updated.");
-            searchStudents();
+            studentChanged("Student updated.");
         });
     }
 
@@ -333,8 +370,7 @@ public final class EduCoreManagementPanel extends JPanel {
         if (selected == null) return;
         if (!confirm("Deactivate " + selected.studentName() + "?")) return;
         runMutation("Deactivating student", () -> students.deactivateStudent(selected.studentId()), ignored -> {
-            showInfo("Student deactivated.");
-            searchStudents();
+            studentChanged("Student deactivated.");
         });
     }
 
@@ -346,8 +382,7 @@ public final class EduCoreManagementPanel extends JPanel {
             students.deleteStudent(selected.studentId());
             return null;
         }, ignored -> {
-            showInfo("Student deleted.");
-            searchStudents();
+            studentChanged("Student deleted.");
         });
     }
 
@@ -555,6 +590,11 @@ public final class EduCoreManagementPanel extends JPanel {
     }
 
     private <T> void run(String message, SupplierWithException<T> operation, java.util.function.Consumer<T> success) {
+        run(() -> true, message, operation, success);
+    }
+
+    private <T> void run(java.util.function.BooleanSupplier current, String message,
+                         SupplierWithException<T> operation, java.util.function.Consumer<T> success) {
         int token = generation.get();
         setStatus(message + "...");
         new SwingWorker<T, Void>() {
@@ -562,7 +602,7 @@ public final class EduCoreManagementPanel extends JPanel {
                 return operation.get();
             }
             @Override protected void done() {
-                if (token != generation.get()) return;
+                if (token != generation.get() || !current.getAsBoolean()) return;
                 try {
                     success.accept(get());
                     setStatus("Ready");
@@ -667,10 +707,10 @@ public final class EduCoreManagementPanel extends JPanel {
         }
     }
 
-    private record SemesterOption(Long id, Integer number, String label) {
-        private static final SemesterOption ALL = new SemesterOption(null, null, "All semesters");
+    private record SemesterOption(Long id, String label) {
+        private static final SemesterOption ALL = new SemesterOption(null, "All semesters");
         private SemesterOption(Semester semester) {
-            this(semester.semesterId(), semester.semesterNumber(),
+            this(semester.semesterId(),
                 "Semester " + semester.semesterNumber() + " | " + semester.academicYear() + " | " + semester.term());
         }
         @Override public String toString() {

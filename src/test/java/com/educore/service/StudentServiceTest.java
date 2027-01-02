@@ -146,4 +146,12 @@ class StudentServiceTest {
         assertEquals(942, translatedGeneric.getVendorErrorCode());
         assertFalse(translatedGeneric.getMessage().contains("SELECT"));
     }
+
+    @Test
+    void exactSemesterAcceptsIdsAboveEightAndRequiresLogin() {
+        assertThrows(ValidationException.class, () -> service.searchBySemesterId(null, null, 0L));
+        assertThrows(ValidationException.class, () -> service.searchBySemesterId(null, -1L, 12L));
+        assertThrows(com.educore.exception.UnauthenticatedAccessException.class,
+            () -> service.searchBySemesterId(null, null, 12L));
+    }
 }
