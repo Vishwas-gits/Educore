@@ -255,12 +255,14 @@ class StudentCrudValidationTest {
     void studentStatusEnumAndServiceValidationAcceptValidStatusesAndRejectInvalidOnes() {
         assertEquals(StudentStatus.ACTIVE, StudentStatus.fromDatabaseValue("ACTIVE"));
         assertEquals(StudentStatus.INACTIVE, StudentStatus.fromDatabaseValue("  inactive \t"));
+        assertEquals(StudentStatus.GRADUATED, StudentStatus.fromDatabaseValue("GRADUATED"));
         assertThrows(IllegalArgumentException.class, () -> StudentStatus.fromDatabaseValue(null));
         assertThrows(IllegalArgumentException.class, () -> StudentStatus.fromDatabaseValue("   "));
-        assertThrows(IllegalArgumentException.class, () -> StudentStatus.fromDatabaseValue("GRADUATED"));
+        assertThrows(IllegalArgumentException.class, () -> StudentStatus.fromDatabaseValue("SUSPENDED"));
 
         assertEquals(StudentStatus.ACTIVE, service.validateRequiredStatus("active"));
         assertEquals(StudentStatus.INACTIVE, service.validateRequiredStatus("  INACTIVE  "));
+        assertEquals(StudentStatus.GRADUATED, service.validateRequiredStatus("graduated"));
         assertThrows(ValidationException.class, () -> service.validateRequiredStatus(null));
         assertThrows(ValidationException.class, () -> service.validateRequiredStatus(""));
         assertThrows(ValidationException.class, () -> service.validateRequiredStatus("   "));
@@ -270,7 +272,7 @@ class StudentCrudValidationTest {
             () -> service.validateRequiredStatus("SUSPENDED")
         );
         assertInstanceOf(IllegalArgumentException.class, invalidStatus.getCause());
-        assertTrue(invalidStatus.getMessage().contains("ACTIVE or INACTIVE"));
+        assertTrue(invalidStatus.getMessage().contains("ACTIVE, INACTIVE, or GRADUATED"));
     }
 
     @Test

@@ -138,7 +138,7 @@ public final class StudentService {
         try {
             return StudentStatus.fromDatabaseValue(status);
         } catch (IllegalArgumentException ex) {
-            throw new ValidationException("Student status must be ACTIVE or INACTIVE.", ex);
+            throw new ValidationException("Student status must be ACTIVE, INACTIVE, or GRADUATED.", ex);
         }
     }
 
@@ -146,13 +146,18 @@ public final class StudentService {
         if (request == null) {
             throw new ValidationException("Student creation request is required.");
         }
+        Long sectionId = request.sectionId();
+        if (sectionId != null && sectionId <= 0) {
+            throw new ValidationException("Section ID must be a positive number.");
+        }
         return new StudentCreateRequest(
             normalizeRegisterNumber(request.registerNumber()),
             validateStudentName(request.studentName()),
             normalizeEmail(request.email()),
             validateOptionalPhone(request.phone()),
             validateOptionalDateOfBirth(request.dateOfBirth()),
-            validateRequiredDepartmentId(request.departmentId())
+            validateRequiredDepartmentId(request.departmentId()),
+            sectionId
         );
     }
 
@@ -335,6 +340,42 @@ public final class StudentService {
         }
     }
 
+    public List<Student> searchFiltered(
+            String keyword,
+            Long departmentId,
+            Long batchId,
+            Long sectionId,
+            String academicYear,
+            Long semesterId,
+            String status,
+            String arrearFilter) {
+        String normalized = validateOptionalKeyword(keyword);
+        Long department = validateOptionalDepartmentId(departmentId);
+        if (batchId != null && batchId <= 0) {
+            throw new ValidationException("Batch ID must be positive.");
+        }
+        if (sectionId != null && sectionId <= 0) {
+            throw new ValidationException("Section ID must be positive.");
+        }
+        if (semesterId != null && semesterId <= 0) {
+            throw new ValidationException("Semester ID must be positive.");
+        }
+        String validYear = (academicYear == null || academicYear.isBlank())
+            ? null
+            : AcademicTermPolicy.validateAcademicYear(academicYear);
+        String validStatus = (status == null || status.isBlank())
+            ? null
+            : validateRequiredStatus(status).name();
+        userSession.requireAuthenticatedUser();
+        try {
+            return studentDao.searchFiltered(
+                normalized, department, batchId, sectionId, validYear, semesterId, validStatus, arrearFilter
+            );
+        } catch (SQLException ex) {
+            throw translateSqlException(ex);
+        }
+    }
+
     private String validateOptionalKeyword(String keyword) {
         if (keyword == null || keyword.isBlank()) {
             return null;
@@ -382,12 +423,15 @@ public final class StudentService {
     static RuntimeException translateWriteSqlException(SQLException ex, String uniqueViolationMessage) {
         return switch (ex.getErrorCode()) {
             case 1 -> new ConflictException(uniqueViolationMessage, ex);
-            case 2291 -> new ValidationException("Selected department does not exist.", ex);
+            case 2291 -> new ValidationException("Selected department or section does not exist or does not match.", ex);
             case 1400 -> new ValidationException("A required student field is missing.", ex);
             case 2290 -> new ValidationException("Student data violates a database validation rule.", ex);
             case 12899 -> new ValidationException(
                 "One or more student fields exceed the maximum allowed length.", ex
             );
+            case 20021 -> new ConflictException("Assigned student section is permanent and cannot be changed.", ex);
+            case 20022 -> new ConflictException("Cannot assign student to an inactive section.", ex);
+            case 20023 -> new ConflictException("Selected section has reached maximum seat capacity.", ex);
             default -> translateSqlException(ex);
         };
     }
