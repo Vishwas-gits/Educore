@@ -208,7 +208,7 @@ class AcademicManagementServicesTest {
         // Filtering eligible initial enrollments for 2026-2030 student
         com.educore.model.Student batch2026 = new com.educore.model.Student(
             1L, "26CSEA001", "Nila", "n@edu.org", null, null, 1L, "CSE", "CSE", "ACTIVE", null,
-            10L, "A", 1L, 2026, 2030, null, null, 0
+            10L, "A", 1L, 2026, 2030, null, null, 0, false
         );
         com.educore.model.Semester s1Good = new com.educore.model.Semester(1L, 1, "2026-2027", "ODD");
         com.educore.model.Semester s1PreAdm = new com.educore.model.Semester(2L, 1, "2025-2026", "ODD");

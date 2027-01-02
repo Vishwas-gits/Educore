@@ -167,7 +167,7 @@ class StudentDaoTest {
         assertEquals(List.of(1L), deptOnly.parameters());
 
         StudentDao.SearchQuery unfiltered = StudentDao.buildSearchQuery("   ", null, null);
-        assertFalse(unfiltered.sql().contains("WHERE "));
+        assertFalse(unfiltered.sql().substring(unfiltered.sql().indexOf("FROM students s")).contains("WHERE"));
         assertTrue(unfiltered.sql().endsWith("ORDER BY s.register_number ASC, s.student_id ASC"));
         assertTrue(unfiltered.parameters().isEmpty());
     }
@@ -1515,7 +1515,7 @@ class StudentDaoTest {
     void allSemestersIncludesStudentsWithoutEnrollments() {
         var q = StudentDao.buildSearchQuery(null, null, null, null);
         assertTrue(q.sql().contains("LEFT JOIN enrollments"));
-        assertFalse(q.sql().contains("WHERE"));
+        assertFalse(q.sql().substring(q.sql().indexOf("FROM students s")).contains("WHERE"));
         assertTrue(q.parameters().isEmpty());
     }
 }

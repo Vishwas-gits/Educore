@@ -21,7 +21,8 @@ public record Student(
     Integer graduationYear,
     String currentAcademicYear,
     String currentTerm,
-    int pendingArrearCount
+    int pendingArrearCount,
+    boolean promotionTargetAvailable
 ) {
     public Student(
             Long studentId,
@@ -38,7 +39,7 @@ public record Student(
         this(
             studentId, registerNumber, studentName, email, phone, dateOfBirth,
             departmentId, departmentCode, departmentName, status, currentSemesterNumber,
-            null, null, null, null, null, null, null, 0
+            null, null, null, null, null, null, null, 0, false
         );
     }
 
@@ -95,6 +96,6 @@ public record Student(
         if (currentSemesterNumber >= 8) {
             return "ELIGIBLE FOR GRADUATION";
         }
-        return "ELIGIBLE";
+        return promotionTargetAvailable ? "ELIGIBLE" : "BLOCKED (MISSING TARGET SEMESTER)";
     }
 }

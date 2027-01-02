@@ -85,17 +85,8 @@ public class ReportDao {
                         WHERE e2.student_id = s.student_id
                           AND sa.arrear_status = 'PENDING'
                     )
-                    AND EXISTS (
-                        SELECT 1
-                        FROM semesters tgt
-                        WHERE tgt.semester_number = t.semester_number + 1
-                          AND tgt.term = CASE WHEN MOD(t.semester_number + 1, 2) = 1 THEN 'ODD' ELSE 'EVEN' END
-                          AND tgt.academic_year = CASE
-                              WHEN MOD(t.semester_number, 2) = 1 THEN t.academic_year
-                              ELSE TO_CHAR(TO_NUMBER(SUBSTR(t.academic_year, 1, 4)) + 1) || '-' ||
-                                   TO_CHAR(TO_NUMBER(SUBSTR(t.academic_year, 1, 4)) + 2)
-                          END
-                    )) AS promotion_eligible_students,
+                    AND\s""" + PromotionTargetSql.EXISTS + """
+            ) AS promotion_eligible_students,
                 (SELECT COUNT(*) FROM students WHERE status = 'GRADUATED') AS graduated_students
             FROM dual
             """;

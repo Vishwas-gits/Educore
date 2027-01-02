@@ -1,5 +1,6 @@
 package com.educore;
 
+import com.educore.dao.PromotionTargetSql;
 import com.educore.dao.SectionDao;
 import com.educore.exception.ConflictException;
 import com.educore.exception.ResourceNotFoundException;
@@ -44,6 +45,8 @@ public class StudentDao {
                    b.graduation_year,
                    t.academic_year,
                    t.term,
+                   CASE WHEN\s""" + PromotionTargetSql.EXISTS + """
+                       THEN 1 ELSE 0 END AS target_available,
                    NVL(ar.pending_arrear_count, 0) AS pending_arrear_count
             FROM students s
             JOIN departments d ON d.department_id = s.department_id
@@ -403,6 +406,24 @@ public class StudentDao {
                 if (!Objects.equals(existing.departmentId(), locked.departmentId())) {
                     throw new ValidationException("Selected section does not belong to the student's department.");
                 }
+                // The enrollment trigger cannot validate rows that predate section assignment.
+                try (PreparedStatement history = conn.prepareStatement("""
+                        SELECT COUNT(*)
+                        FROM enrollments e
+                        JOIN semesters t ON t.semester_id = e.semester_id
+                        CROSS JOIN batches b
+                        WHERE e.student_id = ? AND b.batch_id = ?
+                          AND TO_NUMBER(SUBSTR(t.academic_year, 1, 4))
+                              <> b.admission_year + FLOOR((t.semester_number - 1) / 2)
+                        """)) {
+                    history.setLong(1, studentId);
+                    history.setLong(2, locked.batchId());
+                    try (ResultSet rows = history.executeQuery()) {
+                        if (!rows.next() || rows.getLong(1) != 0) {
+                            throw new ValidationException("Admission batch conflicts with existing semester history.");
+                        }
+                    }
+                }
                 int occupied = SectionDao.countOccupied(conn, sectionId);
                 if (occupied >= locked.capacity()) {
                     throw new ConflictException(
@@ -677,7 +698,8 @@ public class StudentDao {
             getOptionalInt(row, "graduation_year"),
             getOptionalString(row, "academic_year"),
             getOptionalString(row, "term"),
-            getOptionalIntOrZero(row, "pending_arrear_count")
+            getOptionalIntOrZero(row, "pending_arrear_count"),
+            row.getInt("target_available") == 1
         );
     }
 

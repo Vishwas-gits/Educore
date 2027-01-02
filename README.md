@@ -19,8 +19,15 @@ $env:EDU_PASSWORD = "<your_oracle_password>"
 ```
 
 ## Database Scripts
-- **Fresh Installation**: `database/01_schema.sql` -> `database/04_reports.sql` -> `database/05_promotion_procedure.sql` -> (`database/03_seed.sql` OR `database/06_demo_seed_2160.sql` for a disposable 2,160-student demo schema).
-- **Non-Destructive Migration (Existing Schema post-06)**: `database/migrations/07_academic_structure.sql` -> `08_subject_arrear_management.sql` -> `09_academic_constraints.sql` -> `database/04_reports.sql` -> `database/05_promotion_procedure.sql`. See [ACADEMIC_MIGRATION_GUIDE.md](docs/ACADEMIC_MIGRATION_GUIDE.md).
+- **Primary Database (`EDUCORE`) Migration & 2,160-Student Population (Non-Destructive & Idempotent)**:
+  1. `database/migrations/07_academic_structure.sql`
+  2. `database/migrations/08_subject_arrear_management.sql`
+  3. `database/migrations/09_academic_constraints.sql`
+  4. `database/04_reports.sql`
+  5. `database/05_promotion_procedure.sql`
+  6. `database/migrations/10_populate_college_2160.sql` *(preserves all existing students, enrollments, users, and audit logs; adds missing structure & students to reach exactly 5 departments, 4 batches, 36 sections at 60/60, and 2,160 students; safe to re-run)*
+  See [ACADEMIC_MIGRATION_GUIDE.md](docs/ACADEMIC_MIGRATION_GUIDE.md) and [PRIMARY_DATABASE_VERIFICATION_REPORT.md](docs/PRIMARY_DATABASE_VERIFICATION_REPORT.md).
+- **Fresh Installation (Empty Schema)**: `database/01_schema.sql` -> `database/04_reports.sql` -> `database/05_promotion_procedure.sql` -> (`database/03_seed.sql` OR `database/06_demo_seed_2160.sql`).
 
 ## Build, Test & Launch
 ```powershell
@@ -30,7 +37,9 @@ mvn clean verify
 # Initialize an administrator login account (interactive, no hardcoded passwords)
 mvn compile exec:java "-Dexec.mainClass=com.educore.setup.AdminInitializer"
 
-# Launch the EduCore Java Swing desktop application
+# Launch the EduCore Java Swing desktop application against EDUCORE
+.\scripts\launch-educore.ps1
+# Or manually:
 mvn compile exec:java "-Dexec.mainClass=com.educore.Main"
 ```
 
@@ -43,3 +52,5 @@ mvn compile exec:java "-Dexec.mainClass=com.educore.Main"
 - [Demo Guide (2,160 Students)](docs/ACADEMIC_DEMO_GUIDE.md)
 - [Test Report](docs/ACADEMIC_TEST_REPORT.md)
 - [Implementation Report](docs/ACADEMIC_IMPLEMENTATION_REPORT.md)
+- [Correction & Audit Report](docs/ACADEMIC_CORRECTION_REPORT.md)
+- [Primary EDUCORE 2,160-Student Verification Report](docs/PRIMARY_DATABASE_VERIFICATION_REPORT.md)
