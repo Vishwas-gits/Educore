@@ -49,10 +49,22 @@ HAVING COUNT(*) > 1;
 PROMPT === 6. Active Enrollments by Semester ===
 SELECT
     t.semester_number,
+    t.academic_year,
+    t.term,
     COUNT(e.enrollment_id) AS active_students
 FROM semesters t
 LEFT JOIN enrollments e
   ON e.semester_id = t.semester_id
  AND e.status = 'ACTIVE'
-GROUP BY t.semester_number
-ORDER BY t.semester_number;
+GROUP BY t.semester_number, t.academic_year, t.term
+ORDER BY t.academic_year DESC, t.semester_number ASC;
+
+PROMPT === 7. Academic Term Parity & Consecutive Year Integrity (Must be 0 rows) ===
+SELECT semester_id, semester_number, academic_year, term
+FROM semesters
+WHERE NOT (
+        (MOD(semester_number, 2) = 1 AND term = 'ODD')
+     OR (MOD(semester_number, 2) = 0 AND term = 'EVEN')
+      )
+   OR NOT REGEXP_LIKE(academic_year, '^[0-9]{4}-[0-9]{4}$')
+   OR TO_NUMBER(SUBSTR(academic_year, 6, 4)) <> TO_NUMBER(SUBSTR(academic_year, 1, 4)) + 1;

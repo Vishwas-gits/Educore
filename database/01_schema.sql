@@ -20,6 +20,14 @@ CREATE TABLE semesters (
  semester_number NUMBER NOT NULL CHECK (semester_number IN (1,2,3,4,5,6,7,8)),
  academic_year VARCHAR2(9) NOT NULL,
  term VARCHAR2(12) NOT NULL,
+ CONSTRAINT chk_semesters_term_parity CHECK (
+  (MOD(semester_number, 2) = 1 AND term = 'ODD')
+  OR (MOD(semester_number, 2) = 0 AND term = 'EVEN')
+ ),
+ CONSTRAINT chk_semesters_academic_year CHECK (
+  REGEXP_LIKE(academic_year, '^[0-9]{4}-[0-9]{4}$')
+  AND TO_NUMBER(SUBSTR(academic_year, 6, 4)) = TO_NUMBER(SUBSTR(academic_year, 1, 4)) + 1
+ ),
  UNIQUE (semester_number,academic_year,term)
 );
 CREATE TABLE enrollments (

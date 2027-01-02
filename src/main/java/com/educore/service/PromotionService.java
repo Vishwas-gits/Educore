@@ -73,6 +73,14 @@ public final class PromotionService {
             case 20008 -> new DataAccessException(
                 "Authenticated user account is not valid for promotion audit logging.", errorCode, ex
             );
+            case 20009 -> new ValidationException(
+                "Target semester has an invalid term for its semester number (odd semesters must be ODD; even semesters must be EVEN).",
+                ex
+            );
+            case 20010 -> new ValidationException(
+                "Target semester has an invalid academic year for progression (ODD->EVEN stays in the same year; EVEN->ODD advances to the next year).",
+                ex
+            );
             case 1 -> new ConflictException("Promotion conflicts with an existing enrollment record.", ex);
             case 2291 -> new ResourceNotFoundException(
                 "Referenced student, semester, or user record was not found.", ex

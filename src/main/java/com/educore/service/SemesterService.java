@@ -9,23 +9,17 @@ import com.educore.model.Semester;
 import com.educore.model.SemesterRequest;
 import com.educore.model.User;
 import com.educore.model.UserRole;
-import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public final class SemesterService {
 
-    public static final int MIN_SEMESTER_NUMBER = 1;
-    public static final int MAX_SEMESTER_NUMBER = 8;
-    public static final int MAX_ACADEMIC_YEAR_BYTES = 9;
-    public static final int MAX_TERM_BYTES = 12;
-
-    private static final Pattern ACADEMIC_YEAR_PATTERN = Pattern.compile("^(\\d{4})-(\\d{4})$");
+    public static final int MIN_SEMESTER_NUMBER = AcademicTermPolicy.MIN_SEMESTER_NUMBER;
+    public static final int MAX_SEMESTER_NUMBER = AcademicTermPolicy.MAX_SEMESTER_NUMBER;
+    public static final int MAX_ACADEMIC_YEAR_BYTES = AcademicTermPolicy.MAX_ACADEMIC_YEAR_BYTES;
+    public static final int MAX_TERM_BYTES = AcademicTermPolicy.MAX_TERM_BYTES;
 
     private final SemesterDao semesterDao;
     private final UserSession userSession;
@@ -47,60 +41,25 @@ public final class SemesterService {
     }
 
     public Integer validateRequiredSemesterNumber(Integer semesterNumber) {
-        if (semesterNumber == null
-                || semesterNumber < MIN_SEMESTER_NUMBER
-                || semesterNumber > MAX_SEMESTER_NUMBER) {
-            throw new ValidationException(
-                "Semester number must be between " + MIN_SEMESTER_NUMBER + " and " + MAX_SEMESTER_NUMBER + "."
-            );
-        }
-        return semesterNumber;
+        return AcademicTermPolicy.validateSemesterNumber(semesterNumber);
     }
 
     public String validateAcademicYear(String academicYear) {
-        if (academicYear == null || academicYear.isBlank()) {
-            throw new ValidationException("Academic year is required.");
-        }
-        String normalized = academicYear.strip();
-        if (normalized.getBytes(StandardCharsets.UTF_8).length > MAX_ACADEMIC_YEAR_BYTES) {
-            throw new ValidationException(
-                "Academic year must use YYYY-YYYY format (max " + MAX_ACADEMIC_YEAR_BYTES + " characters)."
-            );
-        }
-        Matcher matcher = ACADEMIC_YEAR_PATTERN.matcher(normalized);
-        if (!matcher.matches()) {
-            throw new ValidationException("Academic year must use YYYY-YYYY format (e.g., 2026-2027).");
-        }
-        int startYear = Integer.parseInt(matcher.group(1));
-        int endYear = Integer.parseInt(matcher.group(2));
-        if (endYear != startYear + 1) {
-            throw new ValidationException(
-                "Academic year must span consecutive years (e.g., 2026-2027)."
-            );
-        }
-        return normalized;
+        return AcademicTermPolicy.validateAcademicYear(academicYear);
     }
 
     public String normalizeTerm(String term) {
-        if (term == null || term.isBlank()) {
-            throw new ValidationException("Term is required.");
-        }
-        String normalized = term.strip().toUpperCase(Locale.ROOT);
-        if (normalized.getBytes(StandardCharsets.UTF_8).length > MAX_TERM_BYTES) {
-            throw new ValidationException("Term must not exceed " + MAX_TERM_BYTES + " bytes.");
-        }
-        return normalized;
+        return AcademicTermPolicy.normalizeTerm(term);
     }
 
     public SemesterRequest validateSemesterRequest(SemesterRequest request) {
         if (request == null) {
             throw new ValidationException("Semester request is required.");
         }
-        return new SemesterRequest(
-            validateRequiredSemesterNumber(request.semesterNumber()),
-            validateAcademicYear(request.academicYear()),
-            normalizeTerm(request.term())
-        );
+        int validSemesterNumber = AcademicTermPolicy.validateSemesterNumber(request.semesterNumber());
+        String validYear = AcademicTermPolicy.validateAcademicYear(request.academicYear());
+        String validTerm = AcademicTermPolicy.validateTermForSemester(validSemesterNumber, request.term());
+        return new SemesterRequest(validSemesterNumber, validYear, validTerm);
     }
 
     public List<Semester> listSemesters() {

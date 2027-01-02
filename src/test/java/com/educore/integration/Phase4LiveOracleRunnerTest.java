@@ -162,9 +162,9 @@ class Phase4LiveOracleRunnerTest {
         assertEquals("T4ABCDEF", runner.getTrackedDepartments().get(101L));
 
         assertThrows(AssertionError.class, () -> runner.expectSemesterCreationRejected(
-            ConflictException.class, () -> new Semester(201L, 3, "2098-2099", "T4ABCDEF"), "dup sem"
+            ConflictException.class, () -> new Semester(201L, 3, "3456-3457", "ODD"), "dup sem"
         ));
-        assertEquals(new Phase4LiveOracleRunner.TrackedSemester(3, "2098-2099", "T4ABCDEF"), runner.getTrackedSemesters().get(201L));
+        assertEquals(new Phase4LiveOracleRunner.TrackedSemester(3, "3456-3457", "ODD"), runner.getTrackedSemesters().get(201L));
 
         assertThrows(AssertionError.class, () -> runner.expectStudentCreationRejected(
             ConflictException.class,
@@ -194,15 +194,15 @@ class Phase4LiveOracleRunnerTest {
         runner.trackAuditLog(501L, 401L, 1L);
         runner.trackEnrollment(401L, 301L);
         runner.trackStudent(301L, "T4A12345678");
-        runner.trackSemester(201L, 3, "2098-2099", "T412345678");
+        runner.trackSemester(201L, 3, "3456-3457", "ODD");
         runner.trackDepartment(101L, "T412345678");
 
         CleanupSpy spy = new CleanupSpy();
         spy.auditRow = new AuditRow(501L, 1L, "PROMOTE", "ENROLLMENTS", 401L);
         spy.studentReg = "T4A12345678";
         spy.semNumber = 3;
-        spy.semYear = "2098-2099";
-        spy.semTerm = "T412345678";
+        spy.semYear = "3456-3457";
+        spy.semTerm = "ODD";
         spy.deptCode = "T412345678";
 
         boolean ok = runner.cleanupAndVerifyTrackedFixtures(spy::asConnection, null);

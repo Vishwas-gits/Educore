@@ -107,6 +107,8 @@ class PromotionServiceTest {
         assertTranslated(service, dao, 20006, ValidationException.class, "sequentially");
         assertTranslated(service, dao, 20007, ConflictException.class, "already has an enrollment");
         assertTranslated(service, dao, 20008, DataAccessException.class, "audit");
+        assertTranslated(service, dao, 20009, ValidationException.class, "invalid term");
+        assertTranslated(service, dao, 20010, ValidationException.class, "invalid academic year");
 
         assertTranslated(service, dao, 1, ConflictException.class, "conflicts");
         assertTranslated(service, dao, 2291, ResourceNotFoundException.class, "not found");

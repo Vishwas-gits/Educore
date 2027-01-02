@@ -48,20 +48,20 @@ class SemesterDaoTest {
         SemTxSpy populated = new SemTxSpy();
         populated.allRows = List.of(
             new Semester(1000L, 1, "2027-2028", "ODD"),
-            new Semester(1001L, 2, "2026-2027", "ODD")
+            new Semester(1001L, 2, "2026-2027", "EVEN")
         );
         List<Semester> list = dao.findAll(populated::asConnection);
         assertEquals(2, list.size());
         assertEquals(1000L, list.get(0).semesterId());
         assertEquals(2, list.get(1).semesterNumber());
-        assertEquals("ODD", list.get(1).term());
+        assertEquals("EVEN", list.get(1).term());
 
         SemTxSpy empty = new SemTxSpy();
         empty.allRows = List.of();
         assertTrue(dao.findAll(empty::asConnection).isEmpty());
 
         SemTxSpy byId = new SemTxSpy();
-        byId.lookupSemester = new Semester(1001L, 2, "2026-2027", "ODD");
+        byId.lookupSemester = new Semester(1001L, 2, "2026-2027", "EVEN");
         Optional<Semester> found = dao.findById(byId::asConnection, 1001L);
         assertTrue(found.isPresent());
         assertEquals(1001L, found.get().semesterId());
@@ -81,15 +81,14 @@ class SemesterDaoTest {
         SemesterDao dao = new SemesterDao();
         SemTxSpy spy = new SemTxSpy();
         spy.generatedSemesterId = 1000L;
-        spy.lookupSemester = new Semester(1000L, 2, "2026-2027", "ODD");
+        spy.lookupSemester = new Semester(1000L, 2, "2026-2027", "EVEN");
 
-        // Explicitly verifies Semester 2 + ODD compatibility with Vijay's 03_seed.sql
-        Semester created = dao.create(spy::asConnection, new SemesterRequest(2, "2026-2027", "odd"));
+        Semester created = dao.create(spy::asConnection, new SemesterRequest(2, "2026-2027", "even"));
 
         assertEquals(1000L, created.semesterId());
         assertEquals(2, created.semesterNumber());
         assertEquals("2026-2027", created.academicYear());
-        assertEquals("ODD", created.term());
+        assertEquals("EVEN", created.term());
         assertArrayEquals(new String[]{"semester_id"}, spy.generatedKeyColumns);
         assertEquals(1, spy.connectionsOpened);
         assertEquals(
@@ -160,7 +159,7 @@ class SemesterDaoTest {
         referencedSpy.hasEnrollments = true;
         ConflictException conflict = assertThrows(
             ConflictException.class,
-            () -> dao.update(referencedSpy::asConnection, 1000L, new SemesterRequest(4, "2026-2027", "ODD"))
+            () -> dao.update(referencedSpy::asConnection, 1000L, new SemesterRequest(4, "2026-2027", "EVEN"))
         );
         assertEquals(SemesterDao.REFERENCED_SEMESTER_UPDATE_CONFLICT_MESSAGE, conflict.getMessage());
         assertFalse(referencedSpy.events.contains("UPDATE"));
@@ -176,7 +175,7 @@ class SemesterDaoTest {
         SemTxSpy dupOtherSpy = new SemTxSpy();
         dupOtherSpy.lockedSemester = new Semester(1000L, 1, "2026-2027", "ODD");
         dupOtherSpy.otherCompositeExists = true;
-        assertThrows(ConflictException.class, () -> dao.update(dupOtherSpy::asConnection, 1000L, new SemesterRequest(2, "2026-2027", "ODD")));
+        assertThrows(ConflictException.class, () -> dao.update(dupOtherSpy::asConnection, 1000L, new SemesterRequest(2, "2026-2027", "EVEN")));
         assertFalse(dupOtherSpy.events.contains("UPDATE"));
         assertEquals(1, dupOtherSpy.rollbacks);
     }
