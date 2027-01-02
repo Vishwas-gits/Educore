@@ -96,9 +96,10 @@ BEGIN
         RAISE_APPLICATION_ERROR(-20098, 'SAFETY ABORT: Target schema already contains ' || v_stu_cnt || ' student(s). Use a fresh schema.');
     END IF;
 
-    -- Locked system auditor account for seed arrear attribution (cannot be used to log in)
+    -- Locked system auditor account for seed arrear attribution (cannot be used to log in;
+    -- uses STAFF role so AdminInitializer can create the first interactive ADMIN account)
     INSERT INTO users (username, password_hash, user_role)
-    VALUES ('seed_demo_auditor', '!LOCKED_NON_LOGIN_SEED_ACCOUNT!', 'ADMIN')
+    VALUES ('seed_demo_auditor', '!LOCKED_NON_LOGIN_SEED_ACCOUNT!', 'STAFF')
     RETURNING user_id INTO v_seed_uid;
 
     -- 1. Insert 5 Departments
