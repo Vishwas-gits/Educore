@@ -1,25 +1,42 @@
-# EduCore | Requirements and team agreement v0.1
+# EduCore — Software Requirements Specification (SRS)
 
-College staff need one reliable way to find student records, prevent duplicate registrations and retain semester history. The first release supports one admin using a Java Swing desktop app backed by Oracle over JDBC. No real student data. Fees, attendance and photos are outside scope.
+## 1. Purpose & Scope
+EduCore is a desktop Student & Academic Management System built for college DBMS Project Based Learning (PBL) using **Java 17**, **Java Swing**, **Maven**, **Oracle Database 19c+**, **JDBC (`ojdbc11`)**, **PL/SQL**, and **JUnit 5**.
 
-## Day 1 | 31 December
-- Vijay owns database/. Run scripts and draw the ER diagram. Department 1 to many students. Students and semesters relate through enrollments. One user has many audit entries. Explain why a student can have several completed enrollments but only one active one.
-- Vishwajith owns pom.xml and StudentDao.java. Verify the JDBC lookup. Explain parameter binding and why the active filter belongs in the LEFT JOIN. Prepare login service with a password hashing library.
-- Shanmuganathan owns Main.java and UI tests. Verify search states, sketch login and dashboard. Keep SQL out of Swing. Record each test with expected result, actual result and screenshot.
-- Shared contract for first integration is StudentDao.lookup(String register). Input is trimmed and uppercase. UI calls it off the event thread. Agree changes before modifying this boundary.
+## 2. Functional Requirements
 
-## Release acceptance checks
-1. Login rejects invalid credentials. Logout returns to login. Store password hashes only. Gate all record screens before release.
-2. Create a student with register number, name, email and department. Normalize register number to uppercase and email to lowercase. Reject duplicate numbers, duplicate email, blank required fields and invalid departments. Verify edits after restarting.
-3. Confirm deletion of an unlinked test student. Cancel leaves data unchanged. Protect students with academic history and allow deactivation.
-4. Maintain department and semester records. Reject deletion of referenced records. Enforce B.E. semesters 1 to 8.
-5. Search by register number or partial name. Combine department and current semester filters. Show a clear empty state.
-6. Show counts by department including empty ones and by active semester. Check totals against SQL without double counting.
-7. Handle Oracle failures without a crash. Do not expose credentials. Use prepared statements and close resources.
-8. Demonstrate basic PL/SQL with semester promotion. A failed insertion must undo completion of the old enrollment. Java owns transaction commit and rollback. Add audit trigger only after application user identity is available to Oracle.
+### 2.1 Authentication & Authorization
+- Application login backed by PBKDF2-HMAC-SHA256 password hashing (`USERS` table), separate from Oracle database credentials (`EDU_URL`, `EDU_USER`, `EDU_PASSWORD`).
+- Role-based access control enforced at the service layer (`ADMIN` required for all mutations; `STAFF`/viewers read-only).
+- Logout clears `UserSession`, cached tables, and removes administrator-only UI tabs.
 
-## Delivery
-Jan 1 | Login, student CRUD, search and filters. Review working UI against Oracle.
-Jan 2 | Academic maintenance, reports, PL/SQL and error tests. Freeze features.
-Jan 3 | Run at least 20 tests, reproduce from a clean schema, assemble report, screenshots and slides. Rehearse all three roles.
-Jan 4 | Submit tested release. Each member explains one query, one constraint and one failure case.
+### 2.2 College Academic Structure (Database-Driven)
+- Supports 5 departments (`CSE`, `ECE`, `IT`, `AIDS` / AI & DS, `CYBER`) and dynamic future departments.
+- **Admission Batches (`BATCHES`)**: 4-year cohorts (`graduation_year = admission_year + 4`, e.g., `2026-2030`).
+- **Sections (`SECTIONS`)**: Scoped to one `(department_id, batch_id)`, capacity `1..60`, concurrency-safe seat allocation preventing the 61st student, permanent section assignment once allocated.
+
+### 2.3 Semesters, Academic Terms & Enrollments
+- Semesters 1–8 with strict parity (`1,3,5,7 = ODD`; `2,4,6,8 = EVEN`) and consecutive `YYYY-YYYY` academic years.
+- `ODD -> EVEN` stays in the same academic year; `EVEN -> ODD` advances to the next consecutive academic year.
+- At most one `ACTIVE` enrollment per student (`one_active_per_student` unique index); complete historical `COMPLETED` enrollments preserved.
+
+### 2.4 Subject & Curriculum Management
+- Reusable subject catalog (`SUBJECTS`) with uppercase unique codes and credits `1..10`.
+- Department-semester curriculum mappings (`DEPARTMENT_SUBJECTS`) allowing common subjects across multiple departments without duplicating subject definitions.
+
+### 2.5 Subject-Wise Arrear Management
+- Independent arrear lifecycle (`PENDING` -> `CLEARED`) in `STUDENT_ARREARS`, referencing `enrollment_id` and `department_subject_id` (3NF: student & semester derived from enrollment).
+- Validates department and semester curriculum match, prevents duplicates and future/invalid clearance dates, preserves cleared history immutably, and records `reported_by` / `cleared_by` administrators plus `AUDIT_LOG`.
+
+### 2.6 Selective Semester Promotion & Graduation
+- Administrator-controlled checkbox selection on eligible students; blocked students (pending arrears, inactive, graduated, missing target) cannot be selected.
+- Executes in ONE atomic JDBC transaction calling `PROMOTE_STUDENT_SEMESTER` (which enforces pending-arrear blocking `-20011` inside PL/SQL); any failure rolls back the entire group.
+- **Graduation (`GRADUATE_STUDENT`)**: Explicit administrator workflow for active Semester 8 students with zero pending arrears; marks Sem 8 `COMPLETED`, sets student status to `GRADUATED`, records audit entry, and blocks further promotion or duplicate graduation.
+
+### 2.7 Dashboard & Reporting
+- Live KPI dashboard separating distinct students with pending arrears from total pending subject arrears.
+- 12 database-backed reports using `LEFT JOIN` to preserve zero-count departments, batches, and sections.
+
+## 3. Non-Functional Requirements
+- Responsive Swing UI from `980 x 650` to `1920 x 1080` with synchronized Light/Dark themes and `SwingWorker` background execution (no JDBC on EDT).
+- Zero hardcoded credentials; parameterized `PreparedStatement` / `CallableStatement` throughout; non-destructive migrations preserving legacy data.

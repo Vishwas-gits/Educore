@@ -1,67 +1,45 @@
-# EduCore
+# EduCore — Student & Academic Management System
 
-EduCore is a Java Swing student management application for the DBMS PBL. It uses Oracle through JDBC for sign-in, student records, academic history, promotion and reports. Use synthetic data for demos.
+College DBMS Project Based Learning (PBL) desktop application built with **Java 17**, **Java Swing**, **Maven**, **Oracle Database 19c+**, **JDBC (`ojdbc11`)**, **PL/SQL**, and **JUnit 5**.
 
-## Prerequisites
+## Key Features
+- **Authentication & Security**: PBKDF2-HMAC-SHA256 password hashing, session management, role-based service authorization, audit logging, and zero hardcoded credentials.
+- **College Academic Structure**: Database-driven Departments, 4-year Admission Batches (`2026-2030`..`2023-2027` + future), and capacity-enforced Sections (max 60 seats/section with `FOR UPDATE` row locking and permanent section allocation).
+- **Student Directory & Management**: Search and filter by register number, name, department, batch, section, semester, status (`ACTIVE`/`INACTIVE`/`GRADUATED`), and arrear status; synchronized Light & Dark themes; responsive 11-screen sidebar UI (`980 x 650` to `1920 x 1080`).
+- **Subject & Curriculum Management**: Shared subject catalog mapped to departments and semesters 1–8 via `DEPARTMENT_SUBJECTS`.
+- **Subject-Wise Arrear Lifecycle**: Record `PENDING` arrears against valid student enrollments and curriculum subjects, mark `CLEARED` with clearance date and admin attribution, and preserve immutable history.
+- **Selective Semester Promotion & Graduation**: Checkbox-based administrator-controlled promotion in one atomic transaction, PL/SQL pending-arrear blocking (`-20011`), strict ODD/EVEN academic-year progression, and explicit Semester 8 graduation (`GRADUATED`).
+- **Dashboard & 12 Academic Reports**: Real-time KPI summary cards (distinct arrear students vs total pending subject arrears) and zero-count-preserving `LEFT JOIN` reports.
 
-- JDK 17, Maven 3.9+ and a running Oracle database (19c or later). The project uses the Maven dependency ojdbc11.
-- An application schema with a tablespace quota and privileges to create sessions, tables, views, sequences and procedures. Use an ordinary schema account for the app.
-- Run commands from the folder containing pom.xml. The first Maven build needs access to Maven Central.
+## Environment Setup (Windows PowerShell)
+```powershell
+$env:EDU_URL      = "jdbc:oracle:thin:@//localhost:1521/FREEPDB1"
+$env:EDU_USER     = "<your_oracle_schema>"
+$env:EDU_PASSWORD = "<your_oracle_password>"
+```
 
-## Choose one database path
+## Database Scripts
+- **Fresh Installation**: `database/01_schema.sql` -> `database/04_reports.sql` -> `database/05_promotion_procedure.sql` -> (`database/03_seed.sql` OR `database/06_demo_seed_2160.sql` for a disposable 2,160-student demo schema).
+- **Non-Destructive Migration (Existing Schema post-06)**: `database/migrations/07_academic_structure.sql` -> `08_subject_arrear_management.sql` -> `09_academic_constraints.sql` -> `database/04_reports.sql` -> `database/05_promotion_procedure.sql`. See [ACADEMIC_MIGRATION_GUIDE.md](docs/ACADEMIC_MIGRATION_GUIDE.md).
 
-### New empty schema
+## Build, Test & Launch
+```powershell
+# Run full Maven build and 224 automated unit/UI tests
+mvn clean verify
 
-Connect to the intended schema in SQL Developer or SQL*Plus. Verify the user and container before running scripts. Run these files in order with Run Script (F5) or SQL*Plus. Stop on any error.
+# Initialize an administrator login account (interactive, no hardcoded passwords)
+mvn compile exec:java "-Dexec.mainClass=com.educore.setup.AdminInitializer"
 
-1. [01_schema.sql](database/01_schema.sql) creates six tables and the unique index for active enrollments.
-2. [02_sample.sql](database/02_sample.sql) creates CSE, ECE and CSE001.
-3. [03_seed.sql](database/03_seed.sql) adds 99 synthetic students and the semesters for their history and next promotions.
-4. [04_reports.sql](database/04_reports.sql) creates both reporting views.
-5. [05_promotion_procedure.sql](database/05_promotion_procedure.sql) creates the promotion procedure.
+# Launch the EduCore Java Swing desktop application
+mvn compile exec:java "-Dexec.mainClass=com.educore.Main"
+```
 
-Run [01_verify_seed.sql](database/tests/01_verify_seed.sql). Expect 100 students in CSE, zero in ECE and one active enrollment per student. Create the first administrator using the instructions below.
-
-### Existing database
-
-If already migrated, use [05_verify_migrated_schema.sql](database/tests/05_verify_migrated_schema.sql) for read-only verification. Skip setup, seeding and administrator initialization.
-
-For an older schema with incorrect semester terms, close the app, back up the schema and test a restore in isolation first. Review [migration 06](database/migrations/06_academic_term_correction.sql) before applying it. It commits data changes before adding constraints. Then rerun [the promotion procedure](database/05_promotion_procedure.sql) and verify the migrated schema. Never reseed an existing database.
-
-## Build and sign in on Windows
-
-Use PowerShell. Replace the local connection details if needed. Keep secrets out of source control.
-
-~~~powershell
-mvn test
-mvn -q dependency:build-classpath "-DincludeScope=runtime" "-Dmdep.outputFile=target/runtime.cp"
-$runtimeCp = "target\classes;" + (Get-Content target\runtime.cp -Raw).Trim()
-$env:EDU_URL = "jdbc:oracle:thin:@//localhost:1521/FREEPDB1"
-$env:EDU_USER = "EDUCORE"
-$env:EDU_PASSWORD = (Get-Credential -UserName $env:EDU_USER -Message "Oracle schema password").GetNetworkCredential().Password
-~~~
-
-Only for a schema without an administrator, run the following in an interactive terminal. Choose an app username and a separate password of at least eight characters.
-
-~~~powershell
-java -cp $runtimeCp com.educore.setup.AdminInitializer
-~~~
-
-Start the app and sign in with the application account. The database password is used by JDBC.
-
-~~~powershell
-try {
-    java -cp $runtimeCp com.educore.Main
-} finally {
-    Remove-Item Env:EDU_PASSWORD -ErrorAction SilentlyContinue
-}
-~~~
-
-## Demo and verification
-
-- In Management, search Students by register number or partial name. Combine department and semester filters. A semester selection matches the academic year shown. All semesters includes students without active enrollment.
-- Select a student before opening Enrollment. Odd to even stays in the same academic year. Even to odd advances one year. Semester 8 is final.
-- Compare the dashboard with [report queries](database/tests/03_report_and_search_tests.sql). The empty ECE expectation applies only to untouched seed data.
-- Run offline JUnit tests with `mvn test`. The live runners require a separate Oracle connection. Use a disposable EDUCORE_VERIFY schema for write tests.
-
-See the [requirements](docs/SRS.md), [ER diagram](docs/database/ER_DIAGRAM.md), [login tests](docs/ORACLE_INTEGRATION_TEST.md), [CRUD tests](docs/PHASE3_ORACLE_CRUD_TEST.md) and [academic tests](docs/PHASE4_ORACLE_ACADEMIC_TEST.md).
+## Documentation
+- [SRS](docs/SRS.md)
+- [ER Diagram (11 Core Tables)](docs/database/ER_DIAGRAM.md)
+- [Data Dictionary](docs/database/DATA_DICTIONARY.md)
+- [Architecture & DBMS Concepts](docs/ACADEMIC_MANAGEMENT_ARCHITECTURE.md)
+- [Migration & Deployment Guide](docs/ACADEMIC_MIGRATION_GUIDE.md)
+- [Demo Guide (2,160 Students)](docs/ACADEMIC_DEMO_GUIDE.md)
+- [Test Report](docs/ACADEMIC_TEST_REPORT.md)
+- [Implementation Report](docs/ACADEMIC_IMPLEMENTATION_REPORT.md)
