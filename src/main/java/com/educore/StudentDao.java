@@ -370,7 +370,14 @@ public class StudentDao {
     }
 
     public List<Student> search(String keyword, Long departmentId, Integer activeSemester) throws SQLException {
-        SearchQuery searchQuery = buildSearchQuery(keyword, departmentId, activeSemester);
+        return executeSearch(buildSearchQuery(keyword, departmentId, activeSemester));
+    }
+
+    public List<Student> searchBySemesterId(String keyword, Long departmentId, Long semesterId) throws SQLException {
+        return executeSearch(buildSearchQuery(keyword, departmentId, null, semesterId));
+    }
+
+    private List<Student> executeSearch(SearchQuery searchQuery) throws SQLException {
         List<Student> results = new ArrayList<>();
 
         try (Connection db = DatabaseConnection.getConnection();
@@ -387,6 +394,10 @@ public class StudentDao {
     }
 
     static SearchQuery buildSearchQuery(String keyword, Long departmentId, Integer activeSemester) {
+        return buildSearchQuery(keyword, departmentId, activeSemester, null);
+    }
+
+    static SearchQuery buildSearchQuery(String keyword, Long departmentId, Integer activeSemester, Long semesterId) {
         StringBuilder sql = new StringBuilder(BASE_SELECT);
         List<String> conditions = new ArrayList<>();
         List<Object> parameters = new ArrayList<>();
@@ -407,6 +418,11 @@ public class StudentDao {
         if (activeSemester != null) {
             conditions.add("t.semester_number = ?");
             parameters.add(activeSemester);
+        }
+
+        if (semesterId != null) {
+            conditions.add("e.semester_id = ?");
+            parameters.add(semesterId);
         }
 
         if (!conditions.isEmpty()) {

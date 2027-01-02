@@ -51,4 +51,11 @@ class AcademicProgressionUiTest {
         assertTrue(EduCoreManagementPanel.eligiblePromotionTargets(activeSem8, all).isEmpty());
         assertTrue(AcademicTermPolicy.describeExpectedPromotionTarget(activeSem8).contains("final semester"));
     }
+
+    @Test
+    void studentSearchDistinguishesNoMatchesFromOneAndMany() {
+        assertTrue(EduCoreManagementPanel.resultSummary(0).contains("No matching students found"));
+        assertEquals("1 student", EduCoreManagementPanel.resultSummary(1));
+        assertEquals("14 students", EduCoreManagementPanel.resultSummary(14));
+    }
 }
