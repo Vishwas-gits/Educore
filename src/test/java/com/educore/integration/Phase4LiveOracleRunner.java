@@ -352,8 +352,8 @@ public final class Phase4LiveOracleRunner {
 
         String deptCodeA = "T4" + runTag;      // 10 chars <= 12 bytes
         String deptCodeEmpty = "E4" + runTag;  // 10 chars <= 12 bytes
-        String semYear = "2098-2099";          // 9 chars, isolated synthetic academic year
-        String semTerm = "T4" + runTag;        // 10 chars <= 12 bytes
+        int syntheticStartYear = 3000 + (Math.abs(runTag.hashCode()) % 5990);
+        String semYear = syntheticStartYear + "-" + (syntheticStartYear + 1); // isolated valid consecutive year
         String regA = "T4A" + runTag;          // 11 chars <= 24 bytes
         String emailA = "t4a." + runLower + "@verify.invalid";
         String regB = "T4B" + runTag;
@@ -362,9 +362,9 @@ public final class Phase4LiveOracleRunner {
         // Pre-register all expected current-run synthetic identifiers BEFORE write attempts
         registerRunDepartmentCode(deptCodeA);
         registerRunDepartmentCode(deptCodeEmpty);
-        registerRunSemesterKey(3, semYear, semTerm);
-        registerRunSemesterKey(4, semYear, semTerm);
-        registerRunSemesterKey(8, semYear, semTerm);
+        registerRunSemesterKey(3, semYear, "ODD");
+        registerRunSemesterKey(4, semYear, "EVEN");
+        registerRunSemesterKey(8, semYear, "EVEN");
         registerRunRegisterNumber(regA);
         registerRunRegisterNumber(regB);
 
@@ -426,29 +426,29 @@ public final class Phase4LiveOracleRunner {
             final Semester[] sem3Holder = new Semester[1];
             final Semester[] sem4Holder = new Semester[1];
             final Semester[] sem8Holder = new Semester[1];
-            runCheck("6. Semester creation and retrieval (Sem 3, Sem 4, Sem 8)", () -> {
+            runCheck("6. Semester creation and retrieval (Sem 3 ODD, Sem 4 EVEN, Sem 8 EVEN)", () -> {
                 Semester sem3 = runTrackedWrite(() -> semesterService.createSemester(
-                    new SemesterRequest(3, semYear, semTerm.toLowerCase(Locale.ROOT))
+                    new SemesterRequest(3, semYear, "odd")
                 ));
                 trackSemester(sem3.semesterId(), sem3.semesterNumber(), sem3.academicYear(), sem3.term());
                 sem3Holder[0] = sem3;
 
                 Semester sem4 = runTrackedWrite(() -> semesterService.createSemester(
-                    new SemesterRequest(4, semYear, semTerm)
+                    new SemesterRequest(4, semYear, "EVEN")
                 ));
                 trackSemester(sem4.semesterId(), sem4.semesterNumber(), sem4.academicYear(), sem4.term());
                 sem4Holder[0] = sem4;
 
                 Semester sem8 = runTrackedWrite(() -> semesterService.createSemester(
-                    new SemesterRequest(8, semYear, semTerm)
+                    new SemesterRequest(8, semYear, "EVEN")
                 ));
                 trackSemester(sem8.semesterId(), sem8.semesterNumber(), sem8.academicYear(), sem8.term());
                 sem8Holder[0] = sem8;
 
                 Semester fetched = semesterService.findById(sem3.semesterId())
                     .orElseThrow(() -> new AssertionError("Created semester 3 not found."));
-                assertEquals(semTerm, fetched.term(), "Term normalization mismatch.");
-                return "Created synthetic semesters: sem3=" + sem3.semesterId()
+                assertEquals("ODD", fetched.term(), "Term normalization mismatch.");
+                return "Created synthetic semesters (" + semYear + "): sem3=" + sem3.semesterId()
                     + ", sem4=" + sem4.semesterId() + ", sem8=" + sem8.semesterId();
             });
             if (sem3Holder[0] == null || sem4Holder[0] == null || sem8Holder[0] == null) {
@@ -460,10 +460,10 @@ public final class Phase4LiveOracleRunner {
             runCheck("7. Duplicate semester rejection", () -> {
                 expectSemesterCreationRejected(
                     ConflictException.class,
-                    () -> semesterService.createSemester(new SemesterRequest(3, semYear, semTerm)),
+                    () -> semesterService.createSemester(new SemesterRequest(3, semYear, "ODD")),
                     "Duplicate semester composite key must throw ConflictException."
                 );
-                return "Rejected duplicate (3, " + semYear + ", " + semTerm + ") with ConflictException";
+                return "Rejected duplicate (3, " + semYear + ", ODD) with ConflictException";
             });
 
             // 8. Synthetic student creation (Student A for Sem 3->4, Student B for Sem 8)

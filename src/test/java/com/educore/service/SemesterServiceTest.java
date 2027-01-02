@@ -27,30 +27,29 @@ class SemesterServiceTest {
     private static final User ADMIN_USER = new User(1L, "admin", UserRole.ADMIN);
     private static final User STAFF_USER = new User(2L, "staff", UserRole.STAFF);
 
-    private static final Semester SEM2_ODD = new Semester(1000L, 2, "2026-2027", "ODD");
+    private static final Semester SEM2_EVEN = new Semester(1000L, 2, "2026-2027", "EVEN");
     private static final Semester SEM3_NEXT_YEAR = new Semester(1001L, 3, "2027-2028", "ODD");
 
     @Test
     void adminCanPerformAllSemesterCrudOperationsAndStaffCanReadOnly() {
         StubSemesterDao dao = new StubSemesterDao();
-        dao.allResult = List.of(SEM3_NEXT_YEAR, SEM2_ODD);
-        dao.findByIdResult = Optional.of(SEM2_ODD);
-        dao.createResult = SEM2_ODD;
+        dao.allResult = List.of(SEM3_NEXT_YEAR, SEM2_EVEN);
+        dao.findByIdResult = Optional.of(SEM2_EVEN);
+        dao.createResult = SEM2_EVEN;
         dao.updateResult = new Semester(1000L, 2, "2027-2028", "EVEN");
 
         UserSession session = new UserSession();
         session.start(ADMIN_USER);
         SemesterService service = new SemesterService(dao, session);
 
-        assertEquals(List.of(SEM3_NEXT_YEAR, SEM2_ODD), service.listSemesters());
-        assertEquals(Optional.of(SEM2_ODD), service.findById(1000L));
+        assertEquals(List.of(SEM3_NEXT_YEAR, SEM2_EVEN), service.listSemesters());
+        assertEquals(Optional.of(SEM2_EVEN), service.findById(1000L));
 
-        // Semester 2 with ODD term is explicitly allowed (matches 03_seed.sql)
-        Semester created = service.createSemester(new SemesterRequest(2, "  2026-2027  ", "  odd  "));
-        assertSame(SEM2_ODD, created);
+        Semester created = service.createSemester(new SemesterRequest(2, "  2026-2027  ", "  even  "));
+        assertSame(SEM2_EVEN, created);
         assertEquals(2, dao.lastCreateRequest.semesterNumber());
         assertEquals("2026-2027", dao.lastCreateRequest.academicYear());
-        assertEquals("ODD", dao.lastCreateRequest.term());
+        assertEquals("EVEN", dao.lastCreateRequest.term());
 
         Semester updated = service.updateSemester(1000L, new SemesterRequest(2, "2027-2028", " even "));
         assertEquals("EVEN", updated.term());
@@ -91,12 +90,17 @@ class SemesterServiceTest {
         session.start(ADMIN_USER);
         SemesterService service = new SemesterService(dao, session);
 
-        // Valid boundaries: 1, 8, consecutive years, term up to 12 bytes, non-ODD/EVEN terms allowed by schema
+        // Valid boundaries: 1, 8, consecutive years, ODD/EVEN terms
         assertEquals(1, service.validateRequiredSemesterNumber(1));
         assertEquals(8, service.validateRequiredSemesterNumber(8));
         assertEquals("2026-2027", service.validateAcademicYear("  2026-2027  "));
-        assertEquals("SUMMER", service.normalizeTerm("  summer  "));
-        assertEquals("T".repeat(12), service.normalizeTerm("t".repeat(12)));
+        assertEquals("ODD", service.normalizeTerm("  odd  "));
+        assertEquals("EVEN", service.normalizeTerm("  even  "));
+
+        // Mismatched parity and arbitrary terms rejected
+        assertThrows(ValidationException.class, () -> service.normalizeTerm("SUMMER"));
+        assertThrows(ValidationException.class, () -> service.validateSemesterRequest(new SemesterRequest(2, "2026-2027", "ODD")));
+        assertThrows(ValidationException.class, () -> service.validateSemesterRequest(new SemesterRequest(3, "2026-2027", "EVEN")));
 
         // Invalid semester numbers: null, 0, 9, negative
         assertThrows(ValidationException.class, () -> service.validateRequiredSemesterNumber(null));

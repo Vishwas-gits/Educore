@@ -6,6 +6,7 @@ import com.educore.exception.ResourceNotFoundException;
 import com.educore.exception.ValidationException;
 import com.educore.model.Semester;
 import com.educore.model.SemesterRequest;
+import com.educore.service.AcademicTermPolicy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -137,9 +138,9 @@ public class SemesterDao {
     Semester create(JdbcTransactionSupport.ConnectionSupplier connectionSupplier, SemesterRequest request)
             throws SQLException {
         Objects.requireNonNull(request, "Semester request is required.");
-        int semesterNumber = requireValidSemesterNumber(request.semesterNumber());
-        String academicYear = requireNonBlank(request.academicYear(), "Academic year");
-        String term = requireNonBlank(request.term(), "Term").toUpperCase(Locale.ROOT);
+        int semesterNumber = AcademicTermPolicy.validateSemesterNumber(request.semesterNumber());
+        String academicYear = AcademicTermPolicy.validateAcademicYear(request.academicYear());
+        String term = AcademicTermPolicy.validateTermForSemester(semesterNumber, request.term());
 
         return JdbcTransactionSupport.executeInNewTransaction(connectionSupplier, conn -> {
             if (compositeExists(conn, semesterNumber, academicYear, term)) {
@@ -174,9 +175,9 @@ public class SemesterDao {
         if (semesterId == null || semesterId <= 0) {
             throw new ValidationException("A valid semester ID is required.");
         }
-        int semesterNumber = requireValidSemesterNumber(request.semesterNumber());
-        String academicYear = requireNonBlank(request.academicYear(), "Academic year");
-        String term = requireNonBlank(request.term(), "Term").toUpperCase(Locale.ROOT);
+        int semesterNumber = AcademicTermPolicy.validateSemesterNumber(request.semesterNumber());
+        String academicYear = AcademicTermPolicy.validateAcademicYear(request.academicYear());
+        String term = AcademicTermPolicy.validateTermForSemester(semesterNumber, request.term());
 
         return JdbcTransactionSupport.executeInNewTransaction(connectionSupplier, conn -> {
             Semester existing = lockSemesterForUpdate(conn, semesterId)

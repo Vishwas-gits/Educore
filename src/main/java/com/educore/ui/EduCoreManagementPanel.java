@@ -11,6 +11,7 @@ import com.educore.model.SemesterStudentCount;
 import com.educore.model.Student;
 import com.educore.model.StudentCreateRequest;
 import com.educore.model.StudentUpdateRequest;
+import com.educore.service.AcademicTermPolicy;
 import com.educore.service.DepartmentService;
 import com.educore.service.EnrollmentService;
 import com.educore.service.PromotionService;
@@ -433,24 +434,67 @@ public final class EduCoreManagementPanel extends JPanel {
     private void enrollStudent() {
         Student student = selectedStudent();
         if (student == null) return;
-        Semester semester = chooseSemester("Select semester");
+        Semester semester = chooseSemester("Select semester", semesterRows);
         if (semester == null) return;
         runMutation("Enrolling student", () ->
             enrollments.createActiveEnrollment(new EnrollmentCreateRequest(student.studentId(), semester.semesterId())),
-            ignored -> showInfo("Student enrolled."));
+            ignored -> {
+                showInfo("Student enrolled.");
+                searchStudents();
+                loadReports();
+            });
     }
 
     private void promoteStudent() {
         Student student = selectedStudent();
         if (student == null) return;
-        Semester semester = chooseSemester("Select target semester");
-        if (semester == null) return;
-        if (!confirm("Promote " + student.studentName() + "?")) return;
-        runMutation("Promoting student", () -> promotions.promoteStudent(student.studentId(), semester.semesterId()),
-            ignored -> {
-                showInfo("Student promoted.");
-                searchStudents();
+        run("Checking promotion eligibility", () -> enrollments.findActiveEnrollmentByStudentId(student.studentId()),
+            activeOpt -> {
+                if (activeOpt.isEmpty()) {
+                    showInfo(student.studentName() + " has no active enrollment to promote.");
+                    return;
+                }
+                Enrollment active = activeOpt.get();
+                if (active.semesterNumber() != null
+                        && active.semesterNumber() >= AcademicTermPolicy.MAX_SEMESTER_NUMBER) {
+                    showInfo(AcademicTermPolicy.describeExpectedPromotionTarget(active));
+                    return;
+                }
+                List<Semester> eligibleTargets = eligiblePromotionTargets(active, semesterRows);
+                if (eligibleTargets.isEmpty()) {
+                    showInfo(
+                        "No eligible promotion target semester is configured.\n"
+                            + "Current enrollment: Semester " + active.semesterNumber()
+                            + " (" + active.academicYear() + " " + active.term() + ")\n"
+                            + "Expected next semester: " + AcademicTermPolicy.describeExpectedPromotionTarget(active)
+                            + "\nPlease add that semester in the Semesters tab first."
+                    );
+                    return;
+                }
+                Semester target = chooseSemester("Select eligible target semester", eligibleTargets);
+                if (target == null) return;
+                String prompt = "Promote " + student.studentName()
+                    + " from Semester " + active.semesterNumber()
+                    + " (" + active.academicYear() + " " + active.term() + ")"
+                    + " to Semester " + target.semesterNumber()
+                    + " (" + target.academicYear() + " " + target.term() + ")?";
+                if (!confirm(prompt)) return;
+                runMutation("Promoting student",
+                    () -> promotions.promoteStudent(student.studentId(), target.semesterId()),
+                    ignored -> {
+                        showInfo("Student promoted.");
+                        searchStudents();
+                        loadReports();
+                    });
             });
+    }
+
+    static String deriveTermForSemester(int semesterNumber) {
+        return AcademicTermPolicy.expectedTermForSemester(semesterNumber);
+    }
+
+    static List<Semester> eligiblePromotionTargets(Enrollment activeEnrollment, List<Semester> availableSemesters) {
+        return AcademicTermPolicy.filterEligiblePromotionTargets(activeEnrollment, availableSemesters);
     }
 
     private void showHistory() {
@@ -491,14 +535,23 @@ public final class EduCoreManagementPanel extends JPanel {
         return semesterRows.get(row);
     }
 
-    private Semester chooseSemester(String title) {
-        if (semesterRows.isEmpty()) {
+    private Semester chooseSemester(String title, List<Semester> candidates) {
+        if (candidates == null || candidates.isEmpty()) {
             showInfo("No semesters are available.");
             return null;
         }
+        SemesterOption[] options = candidates.stream()
+            .map(SemesterOption::new)
+            .toArray(SemesterOption[]::new);
         Object value = JOptionPane.showInputDialog(this, "Semester", title,
-            JOptionPane.PLAIN_MESSAGE, null, semesterRows.toArray(), semesterRows.get(0));
-        return value instanceof Semester semester ? semester : null;
+            JOptionPane.PLAIN_MESSAGE, null, options, options[0]);
+        if (value instanceof SemesterOption chosen && chosen.id != null) {
+            return candidates.stream()
+                .filter(s -> chosen.id.equals(s.semesterId()))
+                .findFirst()
+                .orElse(null);
+        }
+        return null;
     }
 
     private <T> void run(String message, SupplierWithException<T> operation, java.util.function.Consumer<T> success) {
@@ -833,48 +886,67 @@ public final class EduCoreManagementPanel extends JPanel {
     }
 
     private static final class SemesterForm {
+        private static final Integer[] SEMESTER_NUMBERS = {1, 2, 3, 4, 5, 6, 7, 8};
         private Integer number;
         private String year;
         private String term;
+
         private SemesterForm(Integer number, String year, String term) {
-            this.number = number;
+            this.number = number == null ? 1 : number;
             this.year = year;
-            this.term = term;
+            this.term = term == null || term.isBlank()
+                ? deriveTermForSemester(this.number)
+                : term;
         }
+
         static SemesterForm create() {
-            return new SemesterForm(null, "", "");
+            return new SemesterForm(1, "", deriveTermForSemester(1));
         }
+
         static SemesterForm edit(Semester semester) {
-            return new SemesterForm(semester.semesterNumber(), semester.academicYear(), semester.term());
+            int semNum = semester.semesterNumber();
+            return new SemesterForm(semNum, semester.academicYear(), deriveTermForSemester(semNum));
         }
+
         boolean showDialog(Component parent, String title) {
-            JTextField numberField = new JTextField(number == null ? "" : number.toString());
-            JTextField yearField = new JTextField(year);
-            JTextField termField = new JTextField(term);
+            JComboBox<Integer> numberBox = new JComboBox<>(SEMESTER_NUMBERS);
+            numberBox.setSelectedItem(number);
+            JTextField yearField = new JTextField(year, 12);
+            JTextField termField = new JTextField(deriveTermForSemester(number), 8);
+            termField.setEditable(false);
+            termField.setFocusable(false);
+
+            numberBox.addActionListener(e -> {
+                Integer selected = (Integer) numberBox.getSelectedItem();
+                if (selected != null) {
+                    termField.setText(deriveTermForSemester(selected));
+                }
+            });
+
             JPanel panel = new JPanel(new GridBagLayout());
             GridBagConstraints c = new GridBagConstraints();
             c.fill = GridBagConstraints.HORIZONTAL;
             c.insets = new Insets(4, 4, 4, 4);
             int row = 0;
-            addFormRow(panel, c, row++, "Semester number", numberField);
-            addFormRow(panel, c, row++, "Academic year", yearField);
-            addFormRow(panel, c, row, "Term", termField);
-            if (JOptionPane.showConfirmDialog(parent, panel, title, JOptionPane.OK_CANCEL_OPTION)
-                != JOptionPane.OK_OPTION) return false;
-            try {
-                number = Integer.valueOf(numberField.getText().strip());
-            } catch (NumberFormatException ex) {
-                JOptionPane.showMessageDialog(parent, "Semester number must be a whole number.",
-                    "EduCore", JOptionPane.ERROR_MESSAGE);
+            addFormRow(panel, c, row++, "Semester number (1-8)", numberBox);
+            addFormRow(panel, c, row++, "Academic year (YYYY-YYYY)", yearField);
+            addFormRow(panel, c, row, "Term (auto-derived)", termField);
+
+            if (JOptionPane.showConfirmDialog(parent, panel, title, JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) {
                 return false;
             }
+            Integer selected = (Integer) numberBox.getSelectedItem();
+            number = selected == null ? 1 : selected;
             year = yearField.getText().strip();
-            term = termField.getText().strip();
+            term = deriveTermForSemester(number);
             return true;
         }
+
         SemesterRequest request() {
             return new SemesterRequest(number, year, term);
         }
+
         private static void addFormRow(JPanel panel, GridBagConstraints c, int row, String label, JComponent field) {
             c.gridx = 0;
             c.gridy = row;

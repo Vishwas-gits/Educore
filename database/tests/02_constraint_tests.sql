@@ -40,7 +40,7 @@ BEGIN
     SELECT department_id INTO v_cse_dept_id FROM departments WHERE department_code = 'CSE';
     SELECT student_id INTO v_cse001_id FROM students WHERE register_number = 'CSE001';
     SELECT semester_id INTO v_sem3_id FROM semesters WHERE semester_number = 3 AND academic_year = '2026-2027' AND term = 'ODD';
-    SELECT semester_id INTO v_sem4_id FROM semesters WHERE semester_number = 4 AND academic_year = '2026-2027' AND term = 'ODD';
+    SELECT semester_id INTO v_sem4_id FROM semesters WHERE semester_number = 4 AND academic_year = '2026-2027' AND term = 'EVEN';
 
     DBMS_OUTPUT.PUT_LINE('TEST_ID   | PURPOSE                                | EXPECTED         | RESULT | ACTUAL ORACLE ERROR');
     DBMS_OUTPUT.PUT_LINE(RPAD('-', 135, '-'));
@@ -116,6 +116,30 @@ BEGIN
             print_result('DB-T05', 'Invalid semester_number (9)', 'ORA-02290', SQLERRM, CASE WHEN SQLCODE = -2290 THEN 'PASS' ELSE 'FAIL' END);
     END;
     ROLLBACK TO sp_t05;
+
+    -- DB-T05B: Invalid term parity (Semester 2 with ODD)
+    SAVEPOINT sp_t05b;
+    BEGIN
+        INSERT INTO semesters (semester_number, academic_year, term)
+        VALUES (2, '2028-2029', 'ODD');
+        print_result('DB-T05B', 'Invalid term parity (Sem 2 ODD)', 'ORA-02290', 'INSERT SUCCEEDED (UNEXPECTED)', 'FAIL');
+    EXCEPTION
+        WHEN OTHERS THEN
+            print_result('DB-T05B', 'Invalid term parity (Sem 2 ODD)', 'ORA-02290', SQLERRM, CASE WHEN SQLCODE = -2290 THEN 'PASS' ELSE 'FAIL' END);
+    END;
+    ROLLBACK TO sp_t05b;
+
+    -- DB-T05C: Non-consecutive academic_year (2026-2029)
+    SAVEPOINT sp_t05c;
+    BEGIN
+        INSERT INTO semesters (semester_number, academic_year, term)
+        VALUES (1, '2026-2029', 'ODD');
+        print_result('DB-T05C', 'Non-consecutive year (2026-2029)', 'ORA-02290', 'INSERT SUCCEEDED (UNEXPECTED)', 'FAIL');
+    EXCEPTION
+        WHEN OTHERS THEN
+            print_result('DB-T05C', 'Non-consecutive year (2026-2029)', 'ORA-02290', SQLERRM, CASE WHEN SQLCODE = -2290 THEN 'PASS' ELSE 'FAIL' END);
+    END;
+    ROLLBACK TO sp_t05c;
 
     -- DB-T06: Second ACTIVE enrollment for same student (CSE001)
     SAVEPOINT sp_t06;

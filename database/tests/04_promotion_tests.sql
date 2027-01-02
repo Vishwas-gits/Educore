@@ -15,6 +15,8 @@ DECLARE
     v_sem3_id        semesters.semester_id%TYPE;
     v_sem4_id        semesters.semester_id%TYPE;
     v_sem7_id        semesters.semester_id%TYPE;
+    v_sem3_next_id   semesters.semester_id%TYPE;
+    v_sem4_next_id   semesters.semester_id%TYPE;
 
     v_before_hist    NUMBER;
     v_after_hist     NUMBER;
@@ -67,10 +69,11 @@ DECLARE
 BEGIN
     SELECT department_id INTO v_cse_dept_id FROM departments WHERE department_code = 'CSE';
     SELECT student_id INTO v_cse001_id FROM students WHERE register_number = 'CSE001';
-    SELECT semester_id INTO v_sem2_id FROM semesters WHERE semester_number = 2 AND academic_year = '2026-2027' AND term = 'ODD';
+    SELECT semester_id INTO v_sem2_id FROM semesters WHERE semester_number = 2 AND academic_year = '2026-2027' AND term = 'EVEN';
     SELECT semester_id INTO v_sem3_id FROM semesters WHERE semester_number = 3 AND academic_year = '2026-2027' AND term = 'ODD';
-    SELECT semester_id INTO v_sem4_id FROM semesters WHERE semester_number = 4 AND academic_year = '2026-2027' AND term = 'ODD';
+    SELECT semester_id INTO v_sem4_id FROM semesters WHERE semester_number = 4 AND academic_year = '2026-2027' AND term = 'EVEN';
     SELECT semester_id INTO v_sem7_id FROM semesters WHERE semester_number = 7 AND academic_year = '2026-2027' AND term = 'ODD';
+    SELECT semester_id INTO v_sem3_next_id FROM semesters WHERE semester_number = 3 AND academic_year = '2027-2028' AND term = 'ODD';
 
     SELECT e.student_id INTO v_sem8_stu_id
     FROM enrollments e
@@ -340,6 +343,54 @@ BEGIN
         'PROMO-T11B',
         'Target semester lock cleanly released after ROLLBACK: SQLCODE=' || v_lock_err_code || ' (expected 0)'
     );
+
+    -- -------------------------------------------------------------------------
+    -- PROMO-T12: Even -> Odd Next Academic Year Promotion (Sem 2 2026-2027 EVEN -> Sem 3 2027-2028 ODD)
+    -- -------------------------------------------------------------------------
+    SAVEPOINT sp_promo_t12;
+    INSERT INTO students (register_number, student_name, email, department_id, status)
+    VALUES ('CSE_EVEN_T12', 'Even To Odd Student', 'even_t12@educore.example.org', v_cse_dept_id, 'ACTIVE')
+    RETURNING student_id INTO v_temp_stu_id;
+
+    INSERT INTO enrollments (student_id, semester_id, status)
+    VALUES (v_temp_stu_id, v_sem2_id, 'ACTIVE');
+
+    -- Reject same-year EVEN -> ODD (2 2026-2027 EVEN -> 3 2026-2027 ODD) with ORA-20010
+    BEGIN
+        promote_student_semester(v_temp_stu_id, v_sem3_id, NULL);
+        assert_true(FALSE, 'PROMO-T12A', 'Expected ORA-20010 for same-year EVEN->ODD, but succeeded');
+    EXCEPTION
+        WHEN OTHERS THEN
+            assert_true(SQLCODE = -20010, 'PROMO-T12A', 'Same-year EVEN->ODD rejected: ' || SQLERRM);
+    END;
+
+    -- Accept next-year EVEN -> ODD (2 2026-2027 EVEN -> 3 2027-2028 ODD)
+    promote_student_semester(v_temp_stu_id, v_sem3_next_id, NULL);
+    SELECT status INTO v_old_status FROM enrollments WHERE student_id = v_temp_stu_id AND semester_id = v_sem2_id;
+    SELECT status INTO v_new_status FROM enrollments WHERE student_id = v_temp_stu_id AND semester_id = v_sem3_next_id;
+    assert_true(
+        v_old_status = 'COMPLETED' AND v_new_status = 'ACTIVE',
+        'PROMO-T12B',
+        'EVEN->ODD next-year promotion succeeded: old=' || v_old_status || ', new=' || v_new_status
+    );
+    ROLLBACK TO sp_promo_t12;
+
+    -- -------------------------------------------------------------------------
+    -- PROMO-T13: Reject Wrong-Year ODD -> EVEN (Sem 3 2026-2027 ODD -> Sem 4 2027-2028 EVEN) -> ORA-20010
+    -- -------------------------------------------------------------------------
+    SAVEPOINT sp_promo_t13;
+    INSERT INTO semesters (semester_number, academic_year, term)
+    VALUES (4, '2027-2028', 'EVEN')
+    RETURNING semester_id INTO v_sem4_next_id;
+
+    BEGIN
+        promote_student_semester(v_cse001_id, v_sem4_next_id, NULL);
+        assert_true(FALSE, 'PROMO-T13', 'Expected ORA-20010 for next-year ODD->EVEN, but succeeded');
+    EXCEPTION
+        WHEN OTHERS THEN
+            assert_true(SQLCODE = -20010, 'PROMO-T13', 'Wrong-year ODD->EVEN rejected: ' || SQLERRM);
+    END;
+    ROLLBACK TO sp_promo_t13;
 
     -- Final rollback to guarantee zero residual test state
     ROLLBACK;
