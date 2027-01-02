@@ -65,14 +65,15 @@ Checkbox table disables selection for arrear-blocked, inactive, graduated, or mi
 `database/06_demo_seed_2160.sql` verified live on `EDUCORE_ACAD_TEST`: 5 departments (`CSE 960`, `ECE 480`, `IT 240`, `AIDS 240`, `CYBER 240`), 4 batches (`540` each), 36 sections (`60/60`), 2,160 students, 35 synthetic subjects, 117 pending arrears across 108 distinct students, 108 cleared arrears. Safety guard blocks `EDUCORE` and `EDUCORE_VERIFY`.
 
 ## 15. Maven Test Results
-`mvn clean verify` -> **BUILD SUCCESS** (`224` tests run, `0` failures, `0` errors, `0` skipped).
+`mvn clean verify` -> **BUILD SUCCESS** (`227` tests run, `0` failures, `0` errors, `0` skipped — expanded after corrective audit `f500f90`).
 
 ## 16. Oracle Integration Test Results
-- All **9 SQL verification suites** (`06`–`14`) **PASSED** live on `EDUCORE_ACAD_TEST` (and `14` on `EDUCORE_MIG_TEST` after 2x idempotent migration runs).
-- `AcademicManagementLiveOracleRunner`: **26/26 live checks PASSED** (including 2-thread concurrent final-seat allocation `wins=1, conflicts=1` and atomic selective rollback) + `[CLEANUP PASS]`.
+- All **9 SQL verification suites** (`06`–`14`) **PASSED** live on `EDUCORE_ACAD_TEST`, plus **SHA-256 record-level legacy preservation rehearsal (`15`)** verified **304/304 legacy rows byte-for-byte identical** on `EDUCORE_MIG_CLONE` across 2x idempotent migrations.
+- `AcademicManagementLiveOracleRunner`: **31/31 live checks PASSED** (including all 4 explicit concurrency tests: final-seat allocation, duplicate promotion, arrear+promotion, and clearance+graduation) + `[CLEANUP PASS]`.
 
 ## 17. Swing UI Test Results
-All Swing EDT unit tests (`AcademicManagementUiTest`, `ManagementDashboardTest`, `AcademicProgressionUiTest`, `MutationSafetyTest`, `UiErrorFormatterTest`, `WorkspaceControllerTest`) **PASSED** in Maven Surefire.
+- Automated Swing EDT tests (`AcademicManagementUiTest`, `ManagementDashboardTest`, `AcademicProgressionUiTest`, `MutationSafetyTest`, `UiErrorFormatterTest`, `WorkspaceControllerTest`) **PASSED** in Maven Surefire.
+- `LiveUiLayoutVerificationRunner` against live `EDUCORE_ACAD_TEST`: **12/12 layout/theme/navigation checks PASSED** across `980x650`, `1100x700`, `1180x768`, `1366x768`, `1920x1080`, Light & Dark themes, and visually inspected PNG screenshots (2 real layout bugs discovered and fixed; see [ACADEMIC_CORRECTION_REPORT.md](ACADEMIC_CORRECTION_REPORT.md)).
 
 ## 18. Migration Integrity Results
 Legacy 6-table schema -> Migrations `07`, `08`, `09`, `04`, `05` -> re-run `07`, `08`, `09` -> `14_migration_integrity_tests.sql` **PASSED** on `EDUCORE_MIG_TEST` (11 core tables, 0 invalid objects, 0 disabled/unvalidated constraints).
