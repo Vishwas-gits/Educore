@@ -43,7 +43,12 @@ public final class EduCoreApplication {
         EduCoreFrontend directory = new EduCoreFrontend();
         JTabbedPane workspace = new JTabbedPane();
         workspace.addTab("Student directory", directory);
-        final EduCoreManagementPanel[] management = new EduCoreManagementPanel[1];
+        WorkspaceController controller = new WorkspaceController(
+            cards, root, workspace, loginScreen, directory, authService::logout,
+            () -> {
+                EduCoreManagementPanel panel = new EduCoreManagementPanel(session);
+                return new WorkspaceController.ManagementHandle(panel, panel::invalidatePendingResults);
+            });
 
         JFrame frame = new JFrame("EduCore");
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -53,43 +58,40 @@ public final class EduCoreApplication {
         root.add(workspace, DIRECTORY);
 
         loginScreen.setLoginAction(() -> {
+            if (controller.isLoginInProgress()) {
+                return;
+            }
             if (loginScreen.username().isBlank()) {
                 loginScreen.showValidation("Username is required.");
                 return;
             }
+            String username = loginScreen.username().strip();
             char[] password = loginScreen.password();
             if (password.length == 0) {
                 loginScreen.showValidation("Password is required.");
                 return;
             }
+            controller.beginLogin();
             loginScreen.setLoading(true);
             new SwingWorker<User, Void>() {
                 @Override protected User doInBackground() {
-                    return authService.login(loginScreen.username().strip(), password);
+                    return authService.login(username, password);
                 }
 
                 @Override protected void done() {
                     try {
                         User user = get();
-                        loginScreen.setLoading(false);
-                        loginScreen.clearPassword();
-                        loginScreen.showError(" ");
-                        management[0] = new EduCoreManagementPanel(session);
-                        workspace.setComponentAt(1, management[0]);
-                        directory.setLogoutAction(() -> logout(frame, cards, loginScreen, directory, management[0],
-                            authService));
-                        directory.setStudentSource(keyword -> mapStudents(studentService.search(keyword)));
-                        cards.show(root, DIRECTORY);
-                        frame.setTitle("EduCore | " + user.username());
+                        controller.onLoginSuccess(user, () ->
+                            directory.setStudentSource(keyword -> mapStudents(studentService.search(keyword))),
+                            frame);
                     } catch (InterruptedException ex) {
                         Thread.currentThread().interrupt();
-                        loginScreen.setLoading(false);
-                        loginScreen.showError("Unable to sign in. Please try again.");
+                        controller.onLoginFailure("Unable to sign in. Please try again.");
                     } catch (ExecutionException ex) {
-                        loginScreen.setLoading(false);
-                        loginScreen.showError(authMessage(ex.getCause()));
+                        controller.onLoginFailure(authMessage(ex.getCause()));
                     } finally {
                         Arrays.fill(password, '\0');
+                        loginScreen.clearPassword();
                     }
                 }
             }.execute();
@@ -101,20 +103,6 @@ public final class EduCoreApplication {
         frame.setLocationRelativeTo(null);
         frame.setVisible(true);
         cards.show(root, LOGIN);
-    }
-
-    private static void logout(JFrame frame, CardLayout cards, EduCoreLoginScreen loginScreen,
-                               EduCoreFrontend directory, EduCoreManagementPanel management,
-                               AuthService authService) {
-        management.invalidatePendingResults();
-        directory.setStudentSource(null);
-        directory.setLogoutAction(null);
-        authService.logout();
-        loginScreen.clearPassword();
-        loginScreen.setLoading(false);
-        loginScreen.showError(" ");
-        frame.setTitle("EduCore");
-        cards.show(loginScreen.getParent(), LOGIN);
     }
 
     private static List<EduCoreFrontend.Student> mapStudents(List<Student> students) {

@@ -11,7 +11,6 @@ import com.educore.model.SemesterStudentCount;
 import com.educore.model.Student;
 import com.educore.model.StudentCreateRequest;
 import com.educore.model.StudentUpdateRequest;
-import com.educore.model.UserRole;
 import com.educore.service.DepartmentService;
 import com.educore.service.EnrollmentService;
 import com.educore.service.PromotionService;
@@ -80,7 +79,7 @@ public final class EduCoreManagementPanel extends JPanel {
         this.enrollments = new EnrollmentService(session);
         this.promotions = new PromotionService(session);
         this.reports = new ReportService(session);
-        this.admin = session.getCurrentUser().map(user -> user.role() == UserRole.ADMIN).orElse(false);
+        this.admin = UiPermissions.canManage(session);
         setLayout(new BorderLayout());
         setBackground(new Color(246, 247, 252));
         add(header(), BorderLayout.NORTH);
