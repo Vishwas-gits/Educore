@@ -33,7 +33,8 @@ class StudentCrudValidationTest {
             "  Nila.Demo@Example.ORG  ",
             "  +91-9876543210  ",
             dob,
-            1L
+            1L,
+            10L
         );
 
         StudentCreateRequest normalized = service.validateCreateRequest(raw);
@@ -55,7 +56,8 @@ class StudentCrudValidationTest {
             "arun@example.org",
             null,
             null,
-            2L
+            2L,
+            10L
         );
         StudentCreateRequest normalizedNulls = service.validateCreateRequest(withNulls);
         assertNull(normalizedNulls.phone());
@@ -67,7 +69,8 @@ class StudentCrudValidationTest {
             "arun2@example.org",
             "   \t  ",
             null,
-            2L
+            2L,
+            10L
         );
         assertNull(service.validateCreateRequest(withBlankPhone).phone());
     }
@@ -163,7 +166,8 @@ class StudentCrudValidationTest {
                 "nila.tamil@example.org",
                 null,
                 LocalDate.of(2005, 1, 14),
-                1L
+                1L,
+                10L
             )
         );
         assertEquals("நிலா தமிழ்ச்செல்வி", created.studentName());
@@ -189,7 +193,7 @@ class StudentCrudValidationTest {
         String maxPhone = "9".repeat(StudentService.MAX_PHONE_LENGTH);
 
         StudentCreateRequest boundary = service.validateCreateRequest(
-            new StudentCreateRequest(maxReg, maxName, maxEmail, maxPhone, LocalDate.of(2000, 1, 1), 1L)
+            new StudentCreateRequest(maxReg, maxName, maxEmail, maxPhone, LocalDate.of(2000, 1, 1), 1L, 10L)
         );
         assertEquals(maxReg, boundary.registerNumber());
         assertEquals(maxName, boundary.studentName());
@@ -255,12 +259,14 @@ class StudentCrudValidationTest {
     void studentStatusEnumAndServiceValidationAcceptValidStatusesAndRejectInvalidOnes() {
         assertEquals(StudentStatus.ACTIVE, StudentStatus.fromDatabaseValue("ACTIVE"));
         assertEquals(StudentStatus.INACTIVE, StudentStatus.fromDatabaseValue("  inactive \t"));
+        assertEquals(StudentStatus.GRADUATED, StudentStatus.fromDatabaseValue("GRADUATED"));
         assertThrows(IllegalArgumentException.class, () -> StudentStatus.fromDatabaseValue(null));
         assertThrows(IllegalArgumentException.class, () -> StudentStatus.fromDatabaseValue("   "));
-        assertThrows(IllegalArgumentException.class, () -> StudentStatus.fromDatabaseValue("GRADUATED"));
+        assertThrows(IllegalArgumentException.class, () -> StudentStatus.fromDatabaseValue("SUSPENDED"));
 
         assertEquals(StudentStatus.ACTIVE, service.validateRequiredStatus("active"));
         assertEquals(StudentStatus.INACTIVE, service.validateRequiredStatus("  INACTIVE  "));
+        assertEquals(StudentStatus.GRADUATED, service.validateRequiredStatus("graduated"));
         assertThrows(ValidationException.class, () -> service.validateRequiredStatus(null));
         assertThrows(ValidationException.class, () -> service.validateRequiredStatus(""));
         assertThrows(ValidationException.class, () -> service.validateRequiredStatus("   "));
@@ -270,7 +276,7 @@ class StudentCrudValidationTest {
             () -> service.validateRequiredStatus("SUSPENDED")
         );
         assertInstanceOf(IllegalArgumentException.class, invalidStatus.getCause());
-        assertTrue(invalidStatus.getMessage().contains("ACTIVE or INACTIVE"));
+        assertTrue(invalidStatus.getMessage().contains("ACTIVE, INACTIVE, or GRADUATED"));
     }
 
     @Test

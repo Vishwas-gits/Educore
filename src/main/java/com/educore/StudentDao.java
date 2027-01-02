@@ -1,5 +1,7 @@
 package com.educore;
 
+import com.educore.dao.PromotionTargetSql;
+import com.educore.dao.SectionDao;
 import com.educore.exception.ConflictException;
 import com.educore.exception.ResourceNotFoundException;
 import com.educore.exception.ValidationException;
@@ -35,11 +37,30 @@ public class StudentDao {
                    d.department_code,
                    d.department_name,
                    s.status,
-                   t.semester_number
+                   t.semester_number,
+                   s.section_id,
+                   sec.section_name,
+                   sec.batch_id,
+                   b.admission_year,
+                   b.graduation_year,
+                   t.academic_year,
+                   t.term,
+                   CASE WHEN\s""" + PromotionTargetSql.EXISTS + """
+                       THEN 1 ELSE 0 END AS target_available,
+                   NVL(ar.pending_arrear_count, 0) AS pending_arrear_count
             FROM students s
             JOIN departments d ON d.department_id = s.department_id
+            LEFT JOIN sections sec ON sec.section_id = s.section_id
+            LEFT JOIN batches b ON b.batch_id = sec.batch_id
             LEFT JOIN enrollments e ON e.student_id = s.student_id AND e.status = 'ACTIVE'
             LEFT JOIN semesters t ON t.semester_id = e.semester_id
+            LEFT JOIN (
+                SELECT e2.student_id,
+                       COUNT(CASE WHEN sa.arrear_status = 'PENDING' THEN sa.arrear_id END) AS pending_arrear_count
+                FROM student_arrears sa
+                JOIN enrollments e2 ON e2.enrollment_id = sa.enrollment_id
+                GROUP BY e2.student_id
+            ) ar ON ar.student_id = s.student_id
             """;
 
     private static final String FIND_BY_ID_SQL = BASE_SELECT + "WHERE s.student_id = ?";
@@ -114,6 +135,19 @@ public class StudentDao {
                 department_id
             )
             VALUES (?, ?, ?, ?, ?, ?)
+            """;
+
+    private static final String INSERT_STUDENT_WITH_SECTION_SQL = """
+            INSERT INTO students (
+                register_number,
+                student_name,
+                email,
+                phone,
+                date_of_birth,
+                department_id,
+                section_id
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """;
 
     static final String UPDATE_STUDENT_SQL = """
@@ -191,10 +225,35 @@ public class StudentDao {
         if (departmentId == null || departmentId <= 0) {
             throw new ValidationException("A valid department is required.");
         }
+        Long sectionId = request.sectionId();
+        if (sectionId == null || sectionId <= 0) {
+            throw new ValidationException("A valid section assignment is required for new student registration.");
+        }
+        Long batchId = request.batchId();
+        if (batchId != null && batchId <= 0) {
+            throw new ValidationException("A valid admission batch is required.");
+        }
 
         return executeInTransaction(db, conn -> {
             if (!departmentExists(conn, departmentId)) {
                 throw new ValidationException("Selected department does not exist.");
+            }
+            SectionDao.LockedSection locked = SectionDao.lockSection(conn, sectionId)
+                .orElseThrow(() -> new ValidationException("Selected section does not exist."));
+            if (!"ACTIVE".equalsIgnoreCase(locked.status())) {
+                throw new ConflictException("Selected section is inactive and cannot accept students.");
+            }
+            if (locked.departmentId() != departmentId) {
+                throw new ValidationException("Selected section does not belong to the chosen department.");
+            }
+            if (batchId != null && locked.batchId() != batchId) {
+                throw new ValidationException("Selected section does not belong to the chosen admission batch.");
+            }
+            int occupied = SectionDao.countOccupied(conn, sectionId);
+            if (occupied >= locked.capacity()) {
+                throw new ConflictException(
+                    "Selected section is full (" + occupied + "/" + locked.capacity() + " seats occupied)."
+                );
             }
             if (registerNumberExists(conn, registerNumber)) {
                 throw new ConflictException("Register number already exists.");
@@ -203,8 +262,8 @@ public class StudentDao {
                 throw new ConflictException("Email address already exists.");
             }
 
-            long generatedStudentId = insertStudent(
-                conn, registerNumber, studentName, email, phone, dateOfBirth, departmentId
+            long generatedStudentId = insertStudentWithSection(
+                conn, registerNumber, studentName, email, phone, dateOfBirth, departmentId, sectionId
             );
 
             Student created = findById(conn, generatedStudentId)
@@ -311,6 +370,88 @@ public class StudentDao {
         return deactivateById(DatabaseConnection::getConnection, studentId);
     }
 
+    /**
+     * Administrator-controlled one-time permanent section assignment for legacy unassigned students.
+     * Rejects students who already have a permanent section, inactive sections, full sections,
+     * and department-section mismatches.
+     */
+    public Student assignSectionOnce(Long studentId, Long sectionId, Long adminUserId) throws SQLException {
+        return assignSectionOnce(DatabaseConnection::getConnection, studentId, sectionId, adminUserId);
+    }
+
+    Student assignSectionOnce(
+            ConnectionSupplier connectionSupplier, Long studentId, Long sectionId, Long adminUserId)
+            throws SQLException {
+        if (studentId == null || studentId <= 0) {
+            throw new ValidationException("A valid student ID is required.");
+        }
+        if (sectionId == null || sectionId <= 0) {
+            throw new ValidationException("A valid section ID is required.");
+        }
+        try (Connection db = connectionSupplier.get()) {
+            return executeInTransaction(db, conn -> {
+                if (!lockStudentForUpdate(conn, studentId)) {
+                    throw new ResourceNotFoundException("Student record was not found.");
+                }
+                Student existing = findById(conn, studentId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Student record was not found."));
+                if (existing.sectionId() != null) {
+                    throw new ConflictException("Student already has a permanent section assignment and cannot be moved.");
+                }
+                SectionDao.LockedSection locked = SectionDao.lockSection(conn, sectionId)
+                    .orElseThrow(() -> new ValidationException("Selected section does not exist."));
+                if (!"ACTIVE".equalsIgnoreCase(locked.status())) {
+                    throw new ConflictException("Selected section is inactive and cannot accept students.");
+                }
+                if (!Objects.equals(existing.departmentId(), locked.departmentId())) {
+                    throw new ValidationException("Selected section does not belong to the student's department.");
+                }
+                // The enrollment trigger cannot validate rows that predate section assignment.
+                try (PreparedStatement history = conn.prepareStatement("""
+                        SELECT COUNT(*)
+                        FROM enrollments e
+                        JOIN semesters t ON t.semester_id = e.semester_id
+                        CROSS JOIN batches b
+                        WHERE e.student_id = ? AND b.batch_id = ?
+                          AND TO_NUMBER(SUBSTR(t.academic_year, 1, 4))
+                              <> b.admission_year + FLOOR((t.semester_number - 1) / 2)
+                        """)) {
+                    history.setLong(1, studentId);
+                    history.setLong(2, locked.batchId());
+                    try (ResultSet rows = history.executeQuery()) {
+                        if (!rows.next() || rows.getLong(1) != 0) {
+                            throw new ValidationException("Admission batch conflicts with existing semester history.");
+                        }
+                    }
+                }
+                int occupied = SectionDao.countOccupied(conn, sectionId);
+                if (occupied >= locked.capacity()) {
+                    throw new ConflictException(
+                        "Selected section is full (" + occupied + "/" + locked.capacity() + " seats occupied)."
+                    );
+                }
+                try (PreparedStatement stmt = conn.prepareStatement(
+                        "UPDATE students SET section_id = ? WHERE student_id = ? AND section_id IS NULL")) {
+                    stmt.setLong(1, sectionId);
+                    stmt.setLong(2, studentId);
+                    if (stmt.executeUpdate() != 1) {
+                        throw new ConflictException("Student section could not be assigned (already assigned).");
+                    }
+                }
+                if (adminUserId != null && adminUserId > 0) {
+                    try (PreparedStatement aud = conn.prepareStatement(
+                            "INSERT INTO audit_log (user_id, action_type, table_name, record_id) VALUES (?, 'SECTION_ASSIGN', 'STUDENTS', ?)")) {
+                        aud.setLong(1, adminUserId);
+                        aud.setLong(2, studentId);
+                        aud.executeUpdate();
+                    }
+                }
+                return findById(conn, studentId)
+                    .orElseThrow(() -> new SQLException("Updated student could not be retrieved before commit."));
+            });
+        }
+    }
+
     Student deactivateById(ConnectionSupplier connectionSupplier, Long studentId) throws SQLException {
         if (studentId == null || studentId <= 0) {
             throw new ValidationException("A valid student ID is required.");
@@ -377,6 +518,20 @@ public class StudentDao {
         return executeSearch(buildSearchQuery(keyword, departmentId, null, semesterId));
     }
 
+    public List<Student> searchFiltered(
+            String keyword,
+            Long departmentId,
+            Long batchId,
+            Long sectionId,
+            String academicYear,
+            Long semesterId,
+            String status,
+            String arrearFilter) throws SQLException {
+        return executeSearch(buildAdvancedSearchQuery(
+            keyword, departmentId, batchId, sectionId, academicYear, semesterId, status, arrearFilter
+        ));
+    }
+
     private List<Student> executeSearch(SearchQuery searchQuery) throws SQLException {
         List<Student> results = new ArrayList<>();
 
@@ -433,6 +588,63 @@ public class StudentDao {
         return new SearchQuery(sql.toString(), List.copyOf(parameters));
     }
 
+    static SearchQuery buildAdvancedSearchQuery(
+            String keyword,
+            Long departmentId,
+            Long batchId,
+            Long sectionId,
+            String academicYear,
+            Long semesterId,
+            String status,
+            String arrearFilter) {
+        StringBuilder sql = new StringBuilder(BASE_SELECT);
+        List<String> conditions = new ArrayList<>();
+        List<Object> parameters = new ArrayList<>();
+
+        if (keyword != null && !keyword.isBlank()) {
+            String upperKeyword = keyword.strip().toUpperCase(Locale.ROOT);
+            String likePattern = "%" + escapeLike(upperKeyword) + "%";
+            conditions.add("(UPPER(s.register_number) = ? OR UPPER(s.student_name) LIKE ? ESCAPE '\\')");
+            parameters.add(upperKeyword);
+            parameters.add(likePattern);
+        }
+        if (departmentId != null) {
+            conditions.add("s.department_id = ?");
+            parameters.add(departmentId);
+        }
+        if (batchId != null) {
+            conditions.add("sec.batch_id = ?");
+            parameters.add(batchId);
+        }
+        if (sectionId != null) {
+            conditions.add("s.section_id = ?");
+            parameters.add(sectionId);
+        }
+        if (academicYear != null && !academicYear.isBlank()) {
+            conditions.add("t.academic_year = ?");
+            parameters.add(academicYear.strip());
+        }
+        if (semesterId != null) {
+            conditions.add("e.semester_id = ?");
+            parameters.add(semesterId);
+        }
+        if (status != null && !status.isBlank()) {
+            conditions.add("s.status = ?");
+            parameters.add(status.strip().toUpperCase(Locale.ROOT));
+        }
+        if ("HAS_ARREARS".equalsIgnoreCase(arrearFilter)) {
+            conditions.add("NVL(ar.pending_arrear_count, 0) > 0");
+        } else if ("NO_ARREARS".equalsIgnoreCase(arrearFilter)) {
+            conditions.add("NVL(ar.pending_arrear_count, 0) = 0");
+        }
+
+        if (!conditions.isEmpty()) {
+            sql.append("WHERE ").append(String.join(" AND ", conditions)).append('\n');
+        }
+        sql.append("ORDER BY s.register_number ASC, s.student_id ASC");
+        return new SearchQuery(sql.toString(), List.copyOf(parameters));
+    }
+
     static String formatLookup(Optional<Student> student) {
         if (student.isEmpty()) {
             return "No student found";
@@ -478,8 +690,48 @@ public class StudentDao {
             row.getString("department_code"),
             row.getString("department_name"),
             row.getString("status"),
-            currentSemesterNumber
+            currentSemesterNumber,
+            getOptionalLong(row, "section_id"),
+            getOptionalString(row, "section_name"),
+            getOptionalLong(row, "batch_id"),
+            getOptionalInt(row, "admission_year"),
+            getOptionalInt(row, "graduation_year"),
+            getOptionalString(row, "academic_year"),
+            getOptionalString(row, "term"),
+            getOptionalIntOrZero(row, "pending_arrear_count"),
+            row.getInt("target_available") == 1
         );
+    }
+
+    private static Long getOptionalLong(ResultSet row, String column) {
+        try {
+            long val = row.getLong(column);
+            return row.wasNull() ? null : val;
+        } catch (SQLException ex) {
+            return null;
+        }
+    }
+
+    private static Integer getOptionalInt(ResultSet row, String column) {
+        try {
+            int val = row.getInt(column);
+            return row.wasNull() ? null : val;
+        } catch (SQLException ex) {
+            return null;
+        }
+    }
+
+    private static int getOptionalIntOrZero(ResultSet row, String column) {
+        Integer value = getOptionalInt(row, column);
+        return value == null ? 0 : value;
+    }
+
+    private static String getOptionalString(ResultSet row, String column) {
+        try {
+            return row.getString(column);
+        } catch (SQLException ex) {
+            return null;
+        }
     }
 
     private static void bindParameters(PreparedStatement stmt, List<Object> parameters) throws SQLException {
@@ -705,6 +957,49 @@ public class StudentDao {
                 throw new SQLException("Expected 1 inserted student row, but got " + insertedRows + ".");
             }
 
+            try (ResultSet keys = stmt.getGeneratedKeys()) {
+                if (keys == null || !keys.next()) {
+                    throw new SQLException("Failed to retrieve generated student_id.");
+                }
+                long studentId = keys.getLong(1);
+                if (keys.wasNull() || studentId <= 0) {
+                    throw new SQLException("Generated student_id is missing or invalid.");
+                }
+                return studentId;
+            }
+        }
+    }
+
+    private static long insertStudentWithSection(
+            Connection db,
+            String registerNumber,
+            String studentName,
+            String email,
+            String phone,
+            LocalDate dateOfBirth,
+            long departmentId,
+            long sectionId) throws SQLException {
+        try (PreparedStatement stmt = db.prepareStatement(INSERT_STUDENT_WITH_SECTION_SQL, new String[]{"student_id"})) {
+            stmt.setString(1, registerNumber);
+            stmt.setString(2, studentName);
+            stmt.setString(3, email);
+            if (phone == null) {
+                stmt.setNull(4, Types.VARCHAR);
+            } else {
+                stmt.setString(4, phone);
+            }
+            if (dateOfBirth == null) {
+                stmt.setNull(5, Types.DATE);
+            } else {
+                stmt.setDate(5, Date.valueOf(dateOfBirth));
+            }
+            stmt.setLong(6, departmentId);
+            stmt.setLong(7, sectionId);
+
+            int insertedRows = stmt.executeUpdate();
+            if (insertedRows != 1) {
+                throw new SQLException("Expected 1 inserted student row, but got " + insertedRows + ".");
+            }
             try (ResultSet keys = stmt.getGeneratedKeys()) {
                 if (keys == null || !keys.next()) {
                     throw new SQLException("Failed to retrieve generated student_id.");

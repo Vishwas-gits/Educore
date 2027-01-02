@@ -138,7 +138,7 @@ public final class StudentService {
         try {
             return StudentStatus.fromDatabaseValue(status);
         } catch (IllegalArgumentException ex) {
-            throw new ValidationException("Student status must be ACTIVE or INACTIVE.", ex);
+            throw new ValidationException("Student status must be ACTIVE, INACTIVE, or GRADUATED.", ex);
         }
     }
 
@@ -146,13 +146,23 @@ public final class StudentService {
         if (request == null) {
             throw new ValidationException("Student creation request is required.");
         }
+        Long sectionId = request.sectionId();
+        if (sectionId == null || sectionId <= 0) {
+            throw new ValidationException("A valid section assignment is required for new student registration.");
+        }
+        Long batchId = request.batchId();
+        if (batchId != null && batchId <= 0) {
+            throw new ValidationException("Batch ID must be a positive number.");
+        }
         return new StudentCreateRequest(
             normalizeRegisterNumber(request.registerNumber()),
             validateStudentName(request.studentName()),
             normalizeEmail(request.email()),
             validateOptionalPhone(request.phone()),
             validateOptionalDateOfBirth(request.dateOfBirth()),
-            validateRequiredDepartmentId(request.departmentId())
+            validateRequiredDepartmentId(request.departmentId()),
+            sectionId,
+            batchId
         );
     }
 
@@ -284,6 +294,24 @@ public final class StudentService {
         }
     }
 
+    public Student assignSectionToLegacyStudent(Long studentId, Long sectionId) {
+        User currentUser = userSession.requireAuthenticatedUser();
+        if (currentUser.role() != UserRole.ADMIN) {
+            throw new UnauthorizedAccessException(
+                "Administrator privileges are required to assign sections to students."
+            );
+        }
+        Long validStudentId = validateRequiredStudentId(studentId);
+        if (sectionId == null || sectionId <= 0) {
+            throw new ValidationException("A valid section is required.");
+        }
+        try {
+            return studentDao.assignSectionOnce(validStudentId, sectionId, currentUser.userId());
+        } catch (SQLException ex) {
+            throw translateWriteSqlException(ex, "Section assignment conflict occurred.");
+        }
+    }
+
     public Optional<Student> findByRegisterNumber(String registerNumber) {
         String normalized = normalizeRegisterNumber(registerNumber);
         userSession.requireAuthenticatedUser();
@@ -330,6 +358,42 @@ public final class StudentService {
         userSession.requireAuthenticatedUser();
         try {
             return studentDao.searchBySemesterId(normalized, department, semesterId);
+        } catch (SQLException ex) {
+            throw translateSqlException(ex);
+        }
+    }
+
+    public List<Student> searchFiltered(
+            String keyword,
+            Long departmentId,
+            Long batchId,
+            Long sectionId,
+            String academicYear,
+            Long semesterId,
+            String status,
+            String arrearFilter) {
+        String normalized = validateOptionalKeyword(keyword);
+        Long department = validateOptionalDepartmentId(departmentId);
+        if (batchId != null && batchId <= 0) {
+            throw new ValidationException("Batch ID must be positive.");
+        }
+        if (sectionId != null && sectionId <= 0) {
+            throw new ValidationException("Section ID must be positive.");
+        }
+        if (semesterId != null && semesterId <= 0) {
+            throw new ValidationException("Semester ID must be positive.");
+        }
+        String validYear = (academicYear == null || academicYear.isBlank())
+            ? null
+            : AcademicTermPolicy.validateAcademicYear(academicYear);
+        String validStatus = (status == null || status.isBlank())
+            ? null
+            : validateRequiredStatus(status).name();
+        userSession.requireAuthenticatedUser();
+        try {
+            return studentDao.searchFiltered(
+                normalized, department, batchId, sectionId, validYear, semesterId, validStatus, arrearFilter
+            );
         } catch (SQLException ex) {
             throw translateSqlException(ex);
         }
@@ -382,12 +446,16 @@ public final class StudentService {
     static RuntimeException translateWriteSqlException(SQLException ex, String uniqueViolationMessage) {
         return switch (ex.getErrorCode()) {
             case 1 -> new ConflictException(uniqueViolationMessage, ex);
-            case 2291 -> new ValidationException("Selected department does not exist.", ex);
+            case 2291 -> new ValidationException("Selected department or section does not exist or does not match.", ex);
             case 1400 -> new ValidationException("A required student field is missing.", ex);
             case 2290 -> new ValidationException("Student data violates a database validation rule.", ex);
             case 12899 -> new ValidationException(
                 "One or more student fields exceed the maximum allowed length.", ex
             );
+            case 20021 -> new ConflictException("Assigned student section is permanent and cannot be changed.", ex);
+            case 20022 -> new ConflictException("Cannot assign student to an inactive section.", ex);
+            case 20023 -> new ConflictException("Selected section has reached maximum seat capacity.", ex);
+            case 20026 -> new ValidationException("A valid section assignment is required for new student registration.", ex);
             default -> translateSqlException(ex);
         };
     }

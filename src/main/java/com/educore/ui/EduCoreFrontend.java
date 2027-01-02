@@ -26,22 +26,42 @@ public final class EduCoreFrontend extends JPanel {
         List<Student> search(String nameOrRegisterNumber) throws Exception;
     }
 
-    /** A display record. Use the short constructor if only the four core fields exist.
-     *  Optional fields accept formatted text, or null when unavailable. */
-    public record Student(String id, String name, String dept, String semester,
-                          String cgpa, String attendance, String status) {
+    /** A display record with separate structured academic fields (no concatenated unreadable strings).
+     *  Preserves 4-arg and 7-arg constructors for backward compatibility. */
+    public record Student(
+            String id,
+            String name,
+            String dept,
+            String semester,
+            String cgpa,
+            String attendance,
+            String status,
+            String section,
+            String batch,
+            String yearOfStudy,
+            String academicYear,
+            String term,
+            String pendingArrears,
+            String eligibility) {
         public Student(String id, String name, String dept, String semester) {
-            this(id,name,dept,semester,null,null,null);
+            this(id, name, dept, semester, null, null, null, null, null, null, null, null, null, null);
+        }
+        public Student(String id, String name, String dept, String semester,
+                       String cgpa, String attendance, String status) {
+            this(id, name, dept, semester, cgpa, attendance, status, null, null, null, null, null, null, null);
         }
         public Student {
             if (id == null || id.isBlank() || name == null || name.isBlank())
                 throw new IllegalArgumentException("A student needs a register number and name.");
-            id=id.strip(); name=name.strip();
-            dept=display(dept); semester=display(semester);
-            cgpa=display(cgpa); attendance=display(attendance); status=display(status);
+            id = id.strip(); name = name.strip();
+            dept = display(dept); semester = display(semester);
+            cgpa = display(cgpa); attendance = display(attendance); status = display(status);
+            section = display(section); batch = display(batch); yearOfStudy = display(yearOfStudy);
+            academicYear = display(academicYear); term = display(term);
+            pendingArrears = display(pendingArrears); eligibility = display(eligibility);
         }
         private static String display(String s) {
-            return s==null || s.isBlank() ? "—" : s.strip();
+            return s == null || s.isBlank() ? "—" : s.strip();
         }
     }
 
@@ -53,6 +73,7 @@ public final class EduCoreFrontend extends JPanel {
     private final Map<String,Student> saved=new LinkedHashMap<>(), recent=new LinkedHashMap<>();
     private final List<Student> results=new ArrayList<>();
     private boolean dark;
+    boolean isDarkTheme() { return dark; }
     private final BufferedImage campus=decode(CAMPUS);
     static BufferedImage decode(byte[] data) {
         try {return ImageIO.read(new ByteArrayInputStream(data));}
@@ -193,7 +214,7 @@ public final class EduCoreFrontend extends JPanel {
                 text(g,tabs[k],c,13,true,39,24);
             });
         }
-        theme=button("Toggle theme",()->{dark=!dark;repaint();},(g,w,h,over)->{
+        theme=button("Toggle theme",()->{dark=!dark;firePropertyChange("darkTheme", !dark, dark);repaint();},(g,w,h,over)->{
             if(over)box(g,soft(),0,0,w,h,10);
             icon(g,dark?"sun":"moon",9,9,20,muted());
         });
@@ -354,7 +375,7 @@ public final class EduCoreFrontend extends JPanel {
             int size=k==0?123:104;nav[k].setBounds(x,14,size,38);x+=size+5;
         }
         logout.setVisible(logoutAction!=null);
-        logout.setBounds(right-108,14,70,38);
+        logout.setBounds(right-132,14,94,38);
         theme.setBounds(right-38,14,38,38);
         int sy=top-100;
         query.setBounds(margin+75,sy+5,323,38);
@@ -452,18 +473,23 @@ public final class EduCoreFrontend extends JPanel {
         center(g,fit(g,name,w-30,size,true),ink(),size,true,cx,nameY);
         String info=s==null?"Select a result to view details":s.id;
         center(g,fit(g,info,w-30,14,false),muted(),14,false,cx,nameY+24);
-        int start=nameY+44;
+        int start=nameY+38;
         line(g,border(),1,x+22,start,x+w-22,start);
-        String[] labels={"Department","Semester","CGPA","Attendance"};
-        String[] values=s==null?new String[]{"—","—","—","—"}:
-            new String[]{s.dept,s.semester,s.cgpa,s.attendance};
-        int step=(y+h-(s==null?16:74)-start)/4;
-        for(int i=0;i<4;i++){
-            int yy=start+step*i+step/2+5;
-            text(g,labels[i],muted(),14,false,x+22,yy);
-            String value=fit(g,values[i],w-146,14,true);
-            int len=g.getFontMetrics(font(14,true)).stringWidth(value);
-            text(g,value,ink(),14,true,x+w-22-len,yy);
+        String[] labels={"Department","Section","Batch","Year","Semester","Acad. Year","Term","Pending Arrears","Eligibility"};
+        String[] values=s==null?new String[]{"—","—","—","—","—","—","—","—","—"}:
+            new String[]{s.dept,s.section,s.batch,s.yearOfStudy,s.semester,s.academicYear,s.term,s.pendingArrears,s.eligibility};
+        int availH=Math.max(90, y+h-(s==null?16:70)-start);
+        int step=Math.max(16, availH/labels.length);
+        int fontSize=compact?12:13;
+        for(int i=0;i<labels.length;i++){
+            int yy=start+step*i+step/2+4;
+            if(yy>y+h-(s==null?12:66))break;
+            text(g,labels[i],muted(),fontSize,false,x+22,yy);
+            String value=fit(g,values[i],w-146,fontSize,true);
+            int len=g.getFontMetrics(font(fontSize,true)).stringWidth(value);
+            Color valColor = (i==8 && s!=null && s.eligibility.startsWith("BLOCKED")) ? rose()
+                           : (i==8 && s!=null && s.eligibility.startsWith("ELIGIBLE")) ? green() : ink();
+            text(g,value,valColor,fontSize,true,x+w-22-len,yy);
         }
     }
     private void emptyState(Graphics2D g,int cx,int cy){

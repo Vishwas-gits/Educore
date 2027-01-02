@@ -2,8 +2,13 @@ package com.educore.service;
 
 import com.educore.dao.ReportDao;
 import com.educore.exception.DataAccessException;
+import com.educore.model.BatchStudentCount;
+import com.educore.model.DashboardSummary;
+import com.educore.model.DepartmentArrearReport;
 import com.educore.model.DepartmentStudentCount;
+import com.educore.model.SectionCapacityReport;
 import com.educore.model.SemesterStudentCount;
+import com.educore.model.SubjectArrearReport;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Objects;
@@ -28,6 +33,26 @@ public final class ReportService {
 
     public List<SemesterStudentCount> getCurrentSemesterStudentCounts() {
         return executeReportRead(reportDao::getCurrentSemesterStudentCounts);
+    }
+
+    public DashboardSummary getDashboardSummary() {
+        return executeReportRead(reportDao::getDashboardSummary);
+    }
+
+    public List<BatchStudentCount> getBatchStudentCounts() {
+        return executeReportRead(reportDao::getBatchStudentCounts);
+    }
+
+    public List<SectionCapacityReport> getSectionCapacityReports(Long departmentId, Long batchId) {
+        return executeReportRead(() -> reportDao.getSectionCapacityReports(departmentId, batchId));
+    }
+
+    public List<DepartmentArrearReport> getDepartmentArrearReports() {
+        return executeReportRead(reportDao::getDepartmentArrearReports);
+    }
+
+    public List<SubjectArrearReport> getSubjectArrearReports() {
+        return executeReportRead(reportDao::getSubjectArrearReports);
     }
 
     private <T> T executeReportRead(SqlReportSupplier<T> supplier) {

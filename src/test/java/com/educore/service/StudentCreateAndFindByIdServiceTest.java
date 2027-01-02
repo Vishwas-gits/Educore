@@ -115,7 +115,8 @@ class StudentCreateAndFindByIdServiceTest {
                 "  Arun@Example.ORG ",
                 "  +91-9876543210  ",
                 dob,
-                1L
+                1L,
+                10L
             )
         );
 
@@ -128,7 +129,7 @@ class StudentCreateAndFindByIdServiceTest {
         assertEquals(dob, dao.lastCreateRequest.dateOfBirth());
         assertEquals(1L, dao.lastCreateRequest.departmentId());
 
-        service.createStudent(new StudentCreateRequest("cse102", "No Phone", "np@example.org", "  ", null, 1L));
+        service.createStudent(new StudentCreateRequest("cse102", "No Phone", "np@example.org", "  ", null, 1L, 10L));
         assertNull(dao.lastCreateRequest.phone());
         assertNull(dao.lastCreateRequest.dateOfBirth());
     }
@@ -139,7 +140,7 @@ class StudentCreateAndFindByIdServiceTest {
         UserSession session = new UserSession();
         StudentService service = new StudentService(dao, session);
         StudentCreateRequest valid = new StudentCreateRequest(
-            "CSE101", "Arun Kumar", "arun@example.org", null, null, 1L
+            "CSE101", "Arun Kumar", "arun@example.org", null, null, 1L, 10L
         );
 
         assertThrows(UnauthenticatedAccessException.class, () -> service.createStudent(valid));
@@ -189,7 +190,7 @@ class StudentCreateAndFindByIdServiceTest {
         session.start(ADMIN_USER);
         StudentService service = new StudentService(dao, session);
         StudentCreateRequest valid = new StudentCreateRequest(
-            "CSE101", "Arun Kumar", "arun@example.org", null, null, 1L
+            "CSE101", "Arun Kumar", "arun@example.org", null, null, 1L, 10L
         );
 
         // Concurrent ORA-00001 (without relying on SYS_C constraint name) -> ConflictException

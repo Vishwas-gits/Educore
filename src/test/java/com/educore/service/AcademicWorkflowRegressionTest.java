@@ -83,7 +83,7 @@ class AcademicWorkflowRegressionTest {
 
         // 3. Register student
         Student student = studentService.createStudent(new StudentCreateRequest(
-            "cse901", "Nila Workflow", "NILA901@EDUCORE.EDU", "9876543210", LocalDate.of(2005, 5, 10), cse.departmentId()
+            "cse901", "Nila Workflow", "NILA901@EDUCORE.EDU", "9876543210", LocalDate.of(2005, 5, 10), cse.departmentId(), 1L
         ));
         assertEquals("CSE901", student.registerNumber());
 

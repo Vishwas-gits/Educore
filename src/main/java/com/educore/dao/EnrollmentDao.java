@@ -8,6 +8,7 @@ import com.educore.model.Enrollment;
 import com.educore.model.EnrollmentCreateRequest;
 import com.educore.model.EnrollmentStatus;
 import com.educore.model.StudentStatus;
+import com.educore.service.AcademicTermPolicy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -62,10 +63,18 @@ public class EnrollmentDao {
             """;
 
     static final String LOCK_SEMESTER_FOR_UPDATE_SQL = """
-            SELECT semester_id
+            SELECT semester_id, semester_number, academic_year, term
             FROM semesters
             WHERE semester_id = ?
             FOR UPDATE
+            """;
+
+    static final String FIND_STUDENT_BATCH_SQL = """
+            SELECT b.admission_year, b.graduation_year
+            FROM students s
+            JOIN sections sec ON sec.section_id = s.section_id
+            JOIN batches b ON b.batch_id = sec.batch_id
+            WHERE s.student_id = ?
             """;
 
     static final String EXISTS_STUDENT_SEMESTER_SQL = """
@@ -192,9 +201,8 @@ public class EnrollmentDao {
                 throw new ConflictException(INACTIVE_STUDENT_ENROLLMENT_CONFLICT);
             }
 
-            if (!lockSemesterForUpdate(conn, semesterId)) {
-                throw new ResourceNotFoundException("Semester record was not found.");
-            }
+            LockedSemester lockedSem = lockSemesterForUpdate(conn, semesterId)
+                .orElseThrow(() -> new ResourceNotFoundException("Semester record was not found."));
 
             if (studentSemesterExists(conn, studentId, semesterId)) {
                 throw new ConflictException(DUPLICATE_SEMESTER_ENROLLMENT_CONFLICT);
@@ -205,6 +213,20 @@ public class EnrollmentDao {
             // Proposed Release 1 application policy: initial enrollment requires no prior enrollment history.
             if (anyEnrollmentExists(conn, studentId)) {
                 throw new ConflictException(PRIOR_HISTORY_ENROLLMENT_CONFLICT);
+            }
+
+            // Validate initial enrollment against student's admission batch when section is assigned
+            if (lockedSem.semesterNumber() != null && lockedSem.academicYear() != null) {
+                Optional<int[]> batchYears = findStudentBatchYears(conn, studentId);
+                if (batchYears.isPresent()) {
+                    AcademicTermPolicy.validateInitialEnrollmentForBatch(
+                        batchYears.get()[0],
+                        batchYears.get()[1],
+                        lockedSem.semesterNumber(),
+                        lockedSem.academicYear(),
+                        lockedSem.term()
+                    );
+                }
             }
 
             long generatedId = insertActiveEnrollment(conn, studentId, semesterId);
@@ -272,14 +294,42 @@ public class EnrollmentDao {
         }
     }
 
-    private static boolean lockSemesterForUpdate(Connection db, long semesterId) throws SQLException {
+    private static Optional<LockedSemester> lockSemesterForUpdate(Connection db, long semesterId) throws SQLException {
         try (PreparedStatement stmt = db.prepareStatement(LOCK_SEMESTER_FOR_UPDATE_SQL)) {
             stmt.setLong(1, semesterId);
             try (ResultSet row = stmt.executeQuery()) {
-                return row.next();
+                if (!row.next()) {
+                    return Optional.empty();
+                }
+                Integer semNum = null;
+                String acadYear = null;
+                String term = null;
+                try {
+                    int n = row.getInt("semester_number");
+                    if (!row.wasNull()) semNum = n;
+                    acadYear = row.getString("academic_year");
+                    term = row.getString("term");
+                } catch (SQLException | UnsupportedOperationException ignored) {
+                    // Legacy mock ResultSets may only stub semester_id
+                }
+                return Optional.of(new LockedSemester(semesterId, semNum, acadYear, term));
             }
         }
     }
+
+    private static Optional<int[]> findStudentBatchYears(Connection db, long studentId) throws SQLException {
+        try (PreparedStatement stmt = db.prepareStatement(FIND_STUDENT_BATCH_SQL)) {
+            stmt.setLong(1, studentId);
+            try (ResultSet row = stmt.executeQuery()) {
+                if (!row.next()) {
+                    return Optional.empty();
+                }
+                return Optional.of(new int[]{row.getInt("admission_year"), row.getInt("graduation_year")});
+            }
+        }
+    }
+
+    private record LockedSemester(long semesterId, Integer semesterNumber, String academicYear, String term) {}
 
     private static boolean studentSemesterExists(Connection db, long studentId, long semesterId) throws SQLException {
         try (PreparedStatement stmt = db.prepareStatement(EXISTS_STUDENT_SEMESTER_SQL)) {

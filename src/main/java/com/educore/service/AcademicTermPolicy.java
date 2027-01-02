@@ -3,6 +3,7 @@ package com.educore.service;
 import com.educore.exception.ValidationException;
 import com.educore.model.Enrollment;
 import com.educore.model.Semester;
+import com.educore.model.Student;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
@@ -175,5 +176,86 @@ public final class AcademicTermPolicy {
         String nextYear = nextAcademicYearForPromotion(curr, currentActiveEnrollment.academicYear());
         String nextTerm = expectedTermForSemester(nextNum);
         return "Semester " + nextNum + " (" + nextYear + " " + nextTerm + ")";
+    }
+
+    /**
+     * Computes the standard academic year for a given admission batch and semester number.
+     * Example for 2026-2030 batch: Sem 1-2 -> 2026-2027, Sem 3-4 -> 2027-2028,
+     * Sem 5-6 -> 2028-2029, Sem 7-8 -> 2029-2030.
+     */
+    public static String expectedAcademicYearForBatchAndSemester(int admissionYear, int semesterNumber) {
+        validateSemesterNumber(semesterNumber);
+        int yearOffset = (semesterNumber - 1) / 2;
+        int startYear = admissionYear + yearOffset;
+        return startYear + "-" + (startYear + 1);
+    }
+
+    /**
+     * Rejects any academic year whose start year precedes the student's admission batch year.
+     */
+    public static void validateAcademicYearNotBeforeAdmission(int admissionYear, String academicYear) {
+        String validYear = validateAcademicYear(academicYear);
+        int startYear = Integer.parseInt(validYear.substring(0, 4));
+        if (startYear < admissionYear) {
+            throw new ValidationException(
+                "Academic year " + validYear + " cannot precede student admission batch year " + admissionYear + "."
+            );
+        }
+    }
+
+    /**
+     * Validates an initial enrollment against the student's admission batch schedule.
+     * Delayed progression (when arrear-blocked students remain in a semester before later
+     * promoting sequentially) is preserved without skipping semesters; initial enrollment
+     * must strictly match the cohort's academic schedule for the target semester.
+     */
+    public static void validateInitialEnrollmentForBatch(
+            int admissionYear,
+            int graduationYear,
+            int semesterNumber,
+            String academicYear,
+            String term) {
+        validateTermForSemester(semesterNumber, term);
+        validateAcademicYearNotBeforeAdmission(admissionYear, academicYear);
+        String expectedYear = expectedAcademicYearForBatchAndSemester(admissionYear, semesterNumber);
+        String validYear = validateAcademicYear(academicYear);
+        if (!expectedYear.equals(validYear)) {
+            throw new ValidationException(
+                "Initial enrollment for Semester " + semesterNumber + " in batch "
+                + admissionYear + "-" + graduationYear + " requires academic year " + expectedYear
+                + " (got " + validYear + ")."
+            );
+        }
+    }
+
+    public static boolean isEligibleInitialEnrollment(Student student, Semester candidate) {
+        if (candidate == null || candidate.semesterNumber() == null) {
+            return false;
+        }
+        try {
+            validateTermForSemester(candidate.semesterNumber(), candidate.term());
+            validateAcademicYear(candidate.academicYear());
+            if (student != null && student.admissionYear() != null && student.graduationYear() != null) {
+                validateInitialEnrollmentForBatch(
+                    student.admissionYear(),
+                    student.graduationYear(),
+                    candidate.semesterNumber(),
+                    candidate.academicYear(),
+                    candidate.term()
+                );
+            }
+            return true;
+        } catch (ValidationException ex) {
+            return false;
+        }
+    }
+
+    public static List<Semester> filterEligibleInitialEnrollments(Student student, List<Semester> availableSemesters) {
+        if (availableSemesters == null || availableSemesters.isEmpty()) {
+            return List.of();
+        }
+        return availableSemesters.stream()
+            .filter(candidate -> isEligibleInitialEnrollment(student, candidate))
+            .toList();
     }
 }

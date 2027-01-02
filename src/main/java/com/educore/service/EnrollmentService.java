@@ -112,6 +112,8 @@ public final class EnrollmentService {
             case 2291 -> new ValidationException("Referenced student or semester does not exist.", ex);
             case 1400 -> new ValidationException("A required enrollment field is missing.", ex);
             case 2290 -> new ValidationException("Enrollment data violates a database validation rule.", ex);
+            case 20041 -> new ValidationException("Enrollment academic year cannot precede the student's admission batch year.", ex);
+            case 20042 -> new ValidationException("Initial enrollment academic year does not match the student's admission batch schedule.", ex);
             default -> translateSqlException(ex);
         };
     }
