@@ -31,9 +31,28 @@ DECLARE
 
     v_temp_stu_id    students.student_id%TYPE;
     v_temp_user_id   users.user_id%TYPE;
+    v_lock_err_code  NUMBER;
 
     v_pass_count     NUMBER := 0;
     v_fail_count     NUMBER := 0;
+
+    -- Independent concurrent transaction probe to verify target semester FOR UPDATE lock
+    FUNCTION probe_semester_lock_nowait(p_semester_id IN semesters.semester_id%TYPE) RETURN NUMBER IS
+        PRAGMA AUTONOMOUS_TRANSACTION;
+        v_id semesters.semester_id%TYPE;
+    BEGIN
+        SELECT semester_id
+        INTO v_id
+        FROM semesters
+        WHERE semester_id = p_semester_id
+        FOR UPDATE NOWAIT;
+        ROLLBACK;
+        RETURN 0;
+    EXCEPTION
+        WHEN OTHERS THEN
+            ROLLBACK;
+            RETURN SQLCODE;
+    END;
 
     PROCEDURE assert_true(p_cond BOOLEAN, p_test_id VARCHAR2, p_detail VARCHAR2) IS
     BEGIN
@@ -298,6 +317,29 @@ BEGIN
         ', active_cnt=' || v_active_cnt || ', matching_audit_rows=' || v_audit_match
     );
     ROLLBACK TO sp_promo_t10;
+
+    -- -------------------------------------------------------------------------
+    -- PROMO-T11: Concurrent Target Semester Modification Protection (FOR UPDATE)
+    -- While an uncommitted promotion holds row locks on students -> enrollments -> semesters,
+    -- an independent concurrent transaction attempting FOR UPDATE NOWAIT on the target
+    -- semester MUST receive ORA-00054 (resource busy). After ROLLBACK, lock is released.
+    -- -------------------------------------------------------------------------
+    SAVEPOINT sp_promo_t11;
+    promote_student_semester(v_cse001_id, v_sem4_id, NULL);
+    v_lock_err_code := probe_semester_lock_nowait(v_sem4_id);
+    assert_true(
+        v_lock_err_code = -54,
+        'PROMO-T11A',
+        'Concurrent target semester FOR UPDATE NOWAIT blocked while promotion open: SQLCODE=' || v_lock_err_code || ' (expected -54 / ORA-00054)'
+    );
+    ROLLBACK;
+
+    v_lock_err_code := probe_semester_lock_nowait(v_sem4_id);
+    assert_true(
+        v_lock_err_code = 0,
+        'PROMO-T11B',
+        'Target semester lock cleanly released after ROLLBACK: SQLCODE=' || v_lock_err_code || ' (expected 0)'
+    );
 
     -- Final rollback to guarantee zero residual test state
     ROLLBACK;

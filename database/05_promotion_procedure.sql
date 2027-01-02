@@ -1,10 +1,12 @@
 -- EduCore Day 3: Semester Promotion PL/SQL Procedure
 -- Run after database/01_schema.sql in the EDUCORE schema.
 --
--- TRANSACTION BOUNDARY CONTRACT:
+-- TRANSACTION BOUNDARY & LOCKING CONTRACT:
 --   This procedure intentionally contains NO COMMIT and NO ROLLBACK.
 --   The Java backend (JDBC) owns transaction boundaries (autoCommit = false)
 --   and decides whether to COMMIT or ROLLBACK.
+--   Row lock order: students -> enrollments (active) -> semesters (target),
+--   blocking concurrent FOR UPDATE/DML on the target semester until commit or rollback.
 --
 -- PARAMETER SIGNATURE (for Java CallableStatement):
 --   1. p_student_id         IN NUMBER  (Required) - students.student_id
@@ -81,12 +83,14 @@ BEGIN
         RAISE_APPLICATION_ERROR(-20004, 'Student is already in final semester (8) and cannot be promoted further.');
     END IF;
 
-    -- 5. Validate target semester exists
+    -- 5. Validate target semester exists and lock row (FOR UPDATE) to prevent concurrent
+    --    SemesterDao.update/deleteById races (preserves students -> enrollments -> semesters lock order)
     BEGIN
         SELECT semester_number
         INTO v_target_sem_num
         FROM semesters
-        WHERE semester_id = p_target_semester_id;
+        WHERE semester_id = p_target_semester_id
+        FOR UPDATE;
     EXCEPTION
         WHEN NO_DATA_FOUND THEN
             RAISE_APPLICATION_ERROR(-20005, 'Target semester not found for semester_id=' || p_target_semester_id);
